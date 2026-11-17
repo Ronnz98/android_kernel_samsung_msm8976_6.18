@@ -83,9 +83,9 @@ $defs:
                 lpass_slimbus0, lpass_slimbus1, codec_int1, codec_int2,
                 wcss_bt, sdc3, wcss_wlan2, wcss_wlan1, wcss_wlan0, wcss_wlan,
                 wcss_fm, key_volp, key_snapshot, key_focus, key_home, pwr_down,
-                dmic0_clk, hdmi_int, dmic0_data, wsa_vi, wsa_en, blsp_spi8,
-                wsa_irq, blsp_i2c8, pa_indicator, modem_tsync, ssbi_wtr1,
-                gsm1_tx, gsm0_tx, sdcard_det, sec_mi2s, ss_switch ]
+                dmic0_clk, hdmi_int, dmic0_data, wsa_vi, blsp_i2c7, wsa_en,
+                blsp_spi8, wsa_irq, blsp_i2c8, pa_indicator, modem_tsync,
+                ssbi_wtr1, gsm1_tx, gsm0_tx, sdcard_det, sec_mi2s, ss_switch ]
 
     required:
       - pins

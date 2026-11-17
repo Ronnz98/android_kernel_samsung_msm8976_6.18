@@ -483,6 +483,7 @@ enum msm8976_functions {
 	msm_mux_hdmi_int,
 	msm_mux_dmic0_data,
 	msm_mux_wsa_vi,
+	msm_mux_blsp_i2c7,
 	msm_mux_wsa_en,
 	msm_mux_blsp_spi8,
 	msm_mux_wsa_irq,
@@ -773,6 +774,9 @@ static const char * const dmic0_data_groups[] = {
 static const char * const wsa_vi_groups[] = {
 	"gpio108", "gpio109",
 };
+static const char * const blsp_i2c7_groups[] = {
+	"gpio110", "gpio111",
+};
 static const char * const wsa_en_groups[] = {
 	"gpio96",
 };
@@ -895,6 +899,7 @@ static const struct pinfunction msm8976_functions[] = {
 	MSM_PIN_FUNCTION(hdmi_int),
 	MSM_PIN_FUNCTION(dmic0_data),
 	MSM_PIN_FUNCTION(wsa_vi),
+	MSM_PIN_FUNCTION(blsp_i2c7),
 	MSM_PIN_FUNCTION(wsa_en),
 	MSM_PIN_FUNCTION(blsp_spi8),
 	MSM_PIN_FUNCTION(wsa_irq),
@@ -1020,8 +1025,8 @@ static const struct msm_pingroup msm8976_groups[] = {
 	PINGROUP(107, blsp3_spi, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(108, wsa_vi, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(109, wsa_vi, NA, NA, NA, NA, NA, NA, NA, NA),
-	PINGROUP(110, NA, NA, NA, NA,  NA, NA, NA, NA, NA),
-	PINGROUP(111, NA, NA, NA, NA, NA, NA, NA, NA, NA),
+	PINGROUP(110, NA, NA, blsp_i2c7, NA, NA, NA, NA, NA, NA),
+	PINGROUP(111, NA, NA, blsp_i2c7, NA, NA, NA, NA, NA, NA),
 	PINGROUP(112, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(113, NA, NA, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(114, NA, NA, NA, NA, NA, NA, NA, NA, NA),
