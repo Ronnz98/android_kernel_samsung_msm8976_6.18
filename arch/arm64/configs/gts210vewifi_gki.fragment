@@ -80,5 +80,8 @@ CONFIG_ATH10K_SDIO=m
 CONFIG_IIO_ST_LSM6DSX=m
 CONFIG_IIO_ST_LSM6DSX_I2C=m
 
-# Bring-up: plain builds without LTO, which also drops CFI.
+# Bring-up: faster builds without LTO (kCFI does not need it).
 CONFIG_LTO_NONE=y
+
+# The Qualcomm bootloader enters the kernel at EL1, so KVM can never run.
+# CONFIG_KVM is not set
