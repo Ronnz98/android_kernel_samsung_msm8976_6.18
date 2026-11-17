@@ -24,11 +24,14 @@
 	chassis-type = "tablet";
 
 	/*
-	 * The Samsung bootloader picks the DTB by these IDs. Revisions 00 to
-	 * 02 of the board use board-id <8 1> and <8 2>.
+	 * The Samsung bootloader picks the DTB from the QCDT table by these
+	 * IDs. <8 1>, <8 2> and <8 4> are the board revisions 01, 02 and 04
+	 * that the stock 3.10 kernel builds. They differ in the charger and
+	 * fuel gauge, the earjack ADC zones and the mixer file, none of which
+	 * is described here.
 	 */
 	qcom,msm-id = <278 0x10001>;
-	qcom,board-id = <8 4>;
+	qcom,board-id = <8 1>, <8 2>, <8 4>;
 
 	aliases {
 		mmc0 = &sdhc_1; /* SDC1 eMMC slot */
