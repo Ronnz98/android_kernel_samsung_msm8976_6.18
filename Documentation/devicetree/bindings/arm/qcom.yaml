@@ -146,6 +146,7 @@ properties:
       - items:
           - enum:
               - longcheer,l9360
+              - samsung,gts210vewifi
           - const: qcom,msm8976
 
       - items:
