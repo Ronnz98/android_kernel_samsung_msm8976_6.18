@@ -81,7 +81,14 @@ CONFIG_IIO_ST_LSM6DSX=m
 CONFIG_IIO_ST_LSM6DSX_I2C=m
 
 # Bring-up: faster builds without LTO (kCFI does not need it).
-CONFIG_LTO_NONE=y
+ CONFIG_LTO_NONE=y
 
 # The Qualcomm bootloader enters the kernel at EL1, so KVM can never run.
 # CONFIG_KVM is not set
+
+# Appended to the bootloader's arguments (CMDLINE_EXTEND). GKI's defaults
+# without kvm-arm.mode=protected, plus what the port needs: the bootloader's
+# display clocks and power domains stay on for the splash framebuffer.
+# maxcpus=1 and permissive SELinux are for the first boot test.
+
+CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off bootconfig clk_ignore_unused pd_ignore_unused maxcpus=1 loglevel=8 printk.devkmsg=on androidboot.selinux=permissive"
