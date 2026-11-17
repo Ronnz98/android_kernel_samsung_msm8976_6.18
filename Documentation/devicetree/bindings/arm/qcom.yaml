@@ -1171,6 +1171,7 @@ allOf:
               - qcom,msm8939
               - qcom,msm8953
               - qcom,msm8956
+              - qcom,msm8976
               - qcom,msm8992
               - qcom,msm8994
               - qcom,msm8996
