@@ -1656,6 +1656,17 @@
 			#mbox-cells = <1>;
 		};
 
+		cpu-power-controller@b014000 {
+			compatible = "qcom,msm8976-ramp-controller";
+			reg = <0x0b014000 0x68>;
+		};
+
+		cpu-power-controller@b114000 {
+			compatible = "qcom,msm8976-ramp-controller";
+			reg = <0x0b114000 0x68>;
+		};
+
+
 		timer@b120000 {
 			compatible = "arm,armv7-timer-mem";
 			reg = <0x0b120000 0x1000>;
