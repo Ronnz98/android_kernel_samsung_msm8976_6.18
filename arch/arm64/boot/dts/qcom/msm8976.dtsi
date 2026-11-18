@@ -8,6 +8,7 @@
 
 #include <dt-bindings/clock/qcom,dsi-phy-28nm.h>
 #include <dt-bindings/clock/qcom,gcc-msm8976.h>
+#include <dt-bindings/clock/qcom,msm8976-cpucc.h>
 #include <dt-bindings/clock/qcom,rpmcc.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
@@ -1664,6 +1665,18 @@
 		cpu-power-controller@b114000 {
 			compatible = "qcom,msm8976-ramp-controller";
 			reg = <0x0b114000 0x68>;
+		};
+
+		cpucc: clock-controller@b111050 {
+			compatible = "qcom,msm8976-cpucc";
+			reg = <0x0b111050 0x10>,
+			      <0x0b011050 0x10>,
+			      <0x0b1d1050 0x10>;
+			clocks = <&a53pll>, <&a72pll>, <&ccipll>,
+				 <&gcc GPLL0>, <&gcc GPLL4>;
+			clock-names = "a53pll", "a72pll", "ccipll",
+				      "gpll0", "gpll4";
+			#clock-cells = <1>;
 		};
 
 
