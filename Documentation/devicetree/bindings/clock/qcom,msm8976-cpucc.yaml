@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/qcom,msm8976-cpucc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm MSM8956/MSM8976 CPU Clock Controller
+
+maintainers:
+  - zhafknight <zhafmazran@gmail.com>
+
+description:
+  The CPU clock controller of the MSM8956 and MSM8976 provides the clocks of
+  the Cortex-A53 cluster, the Cortex-A72 cluster and the CCI. Each of them is
+  a mux and half-integer divider that selects between a dedicated HFPLL, half
+  of the HFPLL rate, GPLL0 and GPLL4 (the CCI has no GPLL4 input).
+
+properties:
+  compatible:
+    const: qcom,msm8976-cpucc
+
+  reg:
+    items:
+      - description: Cortex-A53 cluster mux
+      - description: Cortex-A72 cluster mux
+      - description: CCI mux
+
+  clocks:
+    items:
+      - description: Cortex-A53 HFPLL
+      - description: Cortex-A72 HFPLL
+      - description: CCI HFPLL
+      - description: GPLL0
+      - description: GPLL4
+
+  clock-names:
+    items:
+      - const: a53pll
+      - const: a72pll
+      - const: ccipll
+      - const: gpll0
+      - const: gpll4
+
+  '#clock-cells':
+    const: 1
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - '#clock-cells'
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/qcom,gcc-msm8976.h>
+
+    clock-controller@b111050 {
+        compatible = "qcom,msm8976-cpucc";
+        reg = <0x0b111050 0x10>, <0x0b011050 0x10>, <0x0b1d1050 0x10>;
+        clocks = <&a53pll>, <&a72pll>, <&ccipll>,
+                 <&gcc GPLL0>, <&gcc GPLL4>;
+        clock-names = "a53pll", "a72pll", "ccipll", "gpll0", "gpll4";
+        #clock-cells = <1>;
+    };
