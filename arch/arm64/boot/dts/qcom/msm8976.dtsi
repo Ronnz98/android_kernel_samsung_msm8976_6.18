@@ -1780,6 +1780,32 @@
 			#clock-cells = <1>;
 		};
 
+		a72pll: clock-controller@b016000 {
+			compatible = "qcom,msm8976-hfpll-a72";
+			reg = <0x0b016000 0x40>;
+			clocks = <&xo_board>;
+			clock-names = "xo";
+			clock-output-names = "a72pll";
+			#clock-cells = <0>;
+		};
+
+		a53pll: clock-controller@b116000 {
+			compatible = "qcom,msm8976-hfpll-a53";
+			reg = <0x0b116000 0x40>;
+			clocks = <&xo_board>;
+			clock-names = "xo";
+			clock-output-names = "a53pll";
+			#clock-cells = <0>;
+		};
+
+		ccipll: clock-controller@b1d0000 {
+			compatible = "qcom,msm8976-hfpll-cci";
+			reg = <0x0b1d0000 0x40>;
+			clocks = <&xo_board>;
+			clock-names = "xo";
+			clock-output-names = "ccipll";
+			#clock-cells = <0>;
+		};
 
 		timer@b120000 {
 			compatible = "arm,armv7-timer-mem";
