@@ -273,6 +273,10 @@
 		pinctrl-names = "default";
 	};
 
+	magnetometer@2e {
+		compatible = "yamaha,yas537";
+		reg = <0x2e>;
+	};
 };
 
 &gcc {
