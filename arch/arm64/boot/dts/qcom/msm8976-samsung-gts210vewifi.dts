@@ -258,6 +258,23 @@
 	status = "okay";
 };
 
+&blsp2_i2c1 {
+	/* The stock kernel gives the sensors no supplies. */
+	status = "okay";
+
+	imu@6b {
+		compatible = "st,lsm6ds3";
+		reg = <0x6b>;
+
+		interrupts-extended = <&tlmm 142 IRQ_TYPE_EDGE_RISING>;
+		st,drdy-int-pin = <1>;
+
+		pinctrl-0 = <&lsm6ds3_int_default>;
+		pinctrl-names = "default";
+	};
+
+};
+
 &gcc {
 	vdd_gfx-supply = <&pm8004_s5>;
 };
@@ -595,6 +612,12 @@
 		function = "gpio";
 		drive-strength = <8>;
 		bias-pull-up;
+	};
+	lsm6ds3_int_default: lsm6ds3-int-default-state {
+		pins = "gpio142";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 
 	wlan_vreg_default: wlan-vreg-default-state {
