@@ -148,6 +148,36 @@
 			};
 		};
 	};
+
+	/* Codec bus, bit-banged on gpio22/23 as on the stock kernel. */
+	i2c-codec {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 22 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 23 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+
+		pinctrl-0 = <&codec_i2c_default>;
+		pinctrl-names = "default";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		codec@1b {
+			compatible = "realtek,rt5659";
+			reg = <0x1b>;
+
+			interrupts-extended = <&tlmm 120 IRQ_TYPE_LEVEL_HIGH>;
+			realtek,reset-gpios = <&tlmm 144 GPIO_ACTIVE_LOW>;
+			realtek,ldo1-en-gpios = <&pm8950_gpios 7 GPIO_ACTIVE_HIGH>;
+
+			realtek,in3-differential;
+			realtek,in4-differential;
+
+			pinctrl-0 = <&codec_irq_default &codec_reset_default>;
+			pinctrl-names = "default";
+		};
+	};
+
 	/* Grip sensor bus, bit-banged on gpio54/55 as on the stock kernel. */
 	i2c-grip {
 		compatible = "i2c-gpio";
@@ -641,6 +671,28 @@
 		drive-strength = <8>;
 		bias-pull-up;
 	};
+
+	codec_i2c_default: codec-i2c-default-state {
+		pins = "gpio22", "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	codec_irq_default: codec-irq-default-state {
+		pins = "gpio120";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	codec_reset_default: codec-reset-default-state {
+		pins = "gpio144";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	grip_i2c_default: grip-i2c-default-state {
 		pins = "gpio54", "gpio55";
 		function = "gpio";
