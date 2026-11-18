@@ -125,6 +125,16 @@ config QCOM_A7PLL
 	  Say Y if you want to support higher CPU frequencies on SDX55 and SDX65
 	  devices.
 
+config QCOM_CLK_CPU_MSM8976
+	tristate "MSM8956/MSM8976 CPU Clock Controller"
+	depends on ARM64 || COMPILE_TEST
+	help
+	  Support for the CPU clock controller on MSM8956 and MSM8976 devices.
+	  It manages the mux and divider of the Cortex-A53 cluster, the
+	  Cortex-A72 cluster and the CCI. The HFPLL driver (QCOM_HFPLL) is
+	  needed for their PLLs.
+	  Say Y if you want to support CPU frequency scaling on these devices.
+
 config QCOM_CLK_APCS_MSM8916
 	tristate "MSM8916 APCS Clock Controller"
 	depends on QCOM_APCS_IPC || COMPILE_TEST
