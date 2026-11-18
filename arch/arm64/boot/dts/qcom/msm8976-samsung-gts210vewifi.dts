@@ -333,6 +333,38 @@
 	};
 };
 
+&cpu0 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu1 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu2 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu3 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu4 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&cpu5 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&cpu6 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&cpu7 {
+	cpu-supply = <&pm8004_s2>;
+};
+
 &gcc {
 	vdd_gfx-supply = <&pm8004_s5>;
 };
