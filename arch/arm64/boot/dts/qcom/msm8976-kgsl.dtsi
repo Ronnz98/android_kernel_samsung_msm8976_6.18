@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-2.0-only
+&adreno_gpu {
+	compatible = "qcom,kgsl-3d0", "qcom,kgsl-3d";
+
+	/* mainline drm/msm OPP table is replaced by qcom,gpu-pwrlevels below */
+	/delete-property/ operating-points-v2;
+	/delete-node/ opp-table;
+
+	reg = <0x01c00000 0x40000>;
+	reg-names = "kgsl_3d0_reg_memory";
+
+	interrupt-names = "kgsl_3d0_irq";
+
+	/*
+	 * Clock names are the ones kgsl_pwrctrl.c looks up. grp_clks[0]
+	 * (src_clk) is the one KGSL calls clk_set_rate() on, so it is the
+	 * gfx3d RCG; the oxili branches are only gated.
+	 */
+	clocks = <&gcc GCC_GFX3D_CLK_SRC>,
+		 <&gcc GCC_GFX3D_OXILI_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_AHB_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_GMEM_CLK>,
+		 <&gcc GCC_GFX3D_BIMC_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_TIMER_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_AON_CLK>,
+		 <&gcc GCC_GFX3D_TCU_CLK>,
+		 <&gcc GCC_GFX3D_TBU0_CLK>,
+		 <&gcc GCC_GFX3D_GTCU_AHB_CLK>;
+	clock-names = "src_clk",
+		      "core_clk",
+		      "iface_clk",
+		      "mem_clk",
+		      "mem_iface_clk",
+		      "rbbmtimer_clk",
+		      "alwayson_clk",
+		      "gtcu_clk",
+		      "gtbu_clk",
+		      "gtcu_iface_clk";
+
+	qcom,chipid = <0x05010000>;
+	qcom,initial-pwrlevel = <5>;
+
+	/*
+	 * Bus bandwidth table, kB/s, indexed by qcom,bus-freq/-min/-max.
+	 * Entry 0 is "off". (kgsl_bus.c -> icc_set_bw(kBps_to_icc()).)
+	 */
+	qcom,bus-table-ddr = <0>,
+			     <844800>,
+			     <1305600>,
+			     <1689600>,
+			     <2227200>,
+			     <3072000>,
+			     <4300800>,
+			     <5376000>,
+			     <5990400>,
+			     <6451200>,
+			     <7449600>;
+
+	/*
+	 * Enable once msm8976.dtsi has the interconnect providers; the
+	 * provider/port names are those of drivers/interconnect/qcom/msm8976.c
+	 * (MAS_OXILI on snoc-mm -> SLV_EBI on bimc):
+	 *
+	 * interconnects = <&snoc_mm MAS_OXILI &bimc SLV_EBI>;
+	 * interconnect-names = "gpu_icc_path";
+	 */
+
+	qcom,gpu-pwrlevels {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		compatible = "qcom,gpu-pwrlevels";
+
+		/*
+		 * qcom,level is mandatory in the parser but only used by the
+		 * GMU/RPMh targets; unused (0) on A5xx.
+		 * Frequencies match gfx3d_clk_src's table in gcc-msm8976.c
+		 * (stock 550 MHz -> 540 MHz).
+		 */
+		qcom,gpu-pwrlevel@0 {
+			reg = <0>;
+			qcom,gpu-freq = <600000000>;
+			qcom,level = <0>;
+			qcom,bus-freq = <9>;
+			qcom,bus-min = <9>;
+			qcom,bus-max = <10>;
+		};
+
+		qcom,gpu-pwrlevel@1 {
+			reg = <1>;
+			qcom,gpu-freq = <540000000>;
+			qcom,level = <0>;
+			qcom,bus-freq = <9>;
+			qcom,bus-min = <9>;
+			qcom,bus-max = <10>;
+		};
+
+		qcom,gpu-pwrlevel@2 {
+			reg = <2>;
+			qcom,gpu-freq = <480000000>;
+			qcom,level = <0>;
+			qcom,bus-freq = <8>;
+			qcom,bus-min = <7>;
+			qcom,bus-max = <9>;
+		};
+
+		qcom,gpu-pwrlevel@3 {
+			reg = <3>;
+			qcom,gpu-freq = <432000000>;
+			qcom,level = <0>;
+			qcom,bus-freq = <7>;
+			qcom,bus-min = <5>;
+			qcom,bus-max = <9>;
+		};
+
+		qcom,gpu-pwrlevel@4 {
+			reg = <4>;
+			qcom,gpu-freq = <300000000>;
+			qcom,level = <0>;
+			qcom,bus-freq = <5>;
+			qcom,bus-min = <4>;
+			qcom,bus-max = <7>;
+		};
+
+		qcom,gpu-pwrlevel@5 {
+			reg = <5>;
+			qcom,gpu-freq = <266666667>;
+			qcom,level = <0>;
+			qcom,bus-freq = <4>;
+			qcom,bus-min = <4>;
+			qcom,bus-max = <5>;
+		};
+
+		qcom,gpu-pwrlevel@6 {
+			reg = <6>;
+			qcom,gpu-freq = <19200000>;
+			qcom,level = <0>;
+			qcom,bus-freq = <0>;
+			qcom,bus-min = <0>;
+			qcom,bus-max = <0>;
+		};
+	};
+
+	status = "okay";
+};

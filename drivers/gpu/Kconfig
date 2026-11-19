@@ -11,3 +11,15 @@ config GPU_BUDDY_KUNIT_TEST
        default KUNIT_ALL_TESTS
        help
          KUnit tests for the GPU buddy allocator.
+
+# Qualcomm KGSL (downstream msm-5.10 driver). The driver itself lives in
+# drivers/gpu/msm and is copied into the tree separately; osource keeps the
+# tree configurable while that directory is absent.
+#
+# drivers/gpu/msm/Kconfig says "depends on QCOM_QFPROM"; mainline names the
+# qfprom nvmem driver NVMEM_QCOM_QFPROM, so provide the downstream name.
+config QCOM_QFPROM
+	bool
+	default NVMEM_QCOM_QFPROM
+
+osource "drivers/gpu/msm/Kconfig"

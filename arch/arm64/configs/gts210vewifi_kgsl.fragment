@@ -1,0 +1,27 @@
+# Qualcomm KGSL (msm-5.10) for SM-T813 / gts210vewifi (Adreno 510).
+# Merge on top of gki_defconfig + gts210vewifi_gki.fragment.
+#
+# drivers/gpu/msm must be present. Built in (=y): the msm-5.10 driver uses
+# symbols that are not exported from a GKI-style kernel.
+CONFIG_QCOM_KGSL=y
+
+# No TZ DCVS (qcom_scm_dcvs_*) on this port: use a mainline governor.
+CONFIG_PM_DEVFREQ=y
+CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y
+CONFIG_QCOM_ADRENO_DEFAULT_GOVERNOR="simple_ondemand"
+# CONFIG_DEVFREQ_GOV_QCOM_ADRENO_TZ is not set
+# CONFIG_DEVFREQ_GOV_QCOM_GPUBW_MON is not set
+
+# dma-buf based memory (gralloc via dma-heap), fences via sync_file
+CONFIG_DMA_SHARED_BUFFER=y
+CONFIG_DMABUF_HEAPS=y
+CONFIG_DMABUF_HEAPS_SYSTEM=y
+CONFIG_SYNC_FILE=y
+
+# drivers/gpu/msm/Makefile only builds kgsl_iommu.o with CONFIG_ARM_SMMU
+CONFIG_ARM_SMMU=y
+
+# KGSL zap shader / firmware loading and fuse (qfprom) access
+CONFIG_QCOM_MDT_LOADER=y
+CONFIG_NVMEM_QCOM_QFPROM=y
+CONFIG_QCOM_SCM=y
