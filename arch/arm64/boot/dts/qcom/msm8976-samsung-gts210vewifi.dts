@@ -771,3 +771,4 @@
 };
 
 #include "msm8976-samsung-gts210vewifi-pmic.dtsi"
+#include "msm8976-samsung-gts210vewifi-power.dtsi"
