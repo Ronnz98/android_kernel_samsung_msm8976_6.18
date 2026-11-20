@@ -1,0 +1,181 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Copyright (C) 2013 Siliconmitus Technology Corp.
+ * Copyright (C) 2026 Samsung Galaxy Tab S2 (gts210vewifi) 6.18 port
+ *
+ * Silicon Mitus SM5703 Multi-Function Device definitions
+ */
+
+#ifndef __LINUX_MFD_SM5703_H
+#define __LINUX_MFD_SM5703_H
+
+#include <linux/bits.h>
+
+struct device;
+struct gpio_desc;
+struct regmap;
+struct regmap_irq_chip_data;
+
+/* Interrupt and status registers */
+#define SM5703_REG_INT1			0x00
+#define SM5703_REG_INT2			0x01
+#define SM5703_REG_INT3			0x02
+#define SM5703_REG_INT4			0x03
+#define SM5703_REG_INTMSK1		0x04
+#define SM5703_REG_INTMSK2		0x05
+#define SM5703_REG_INTMSK3		0x06
+#define SM5703_REG_INTMSK4		0x07
+#define SM5703_REG_STATUS1		0x08
+#define SM5703_REG_STATUS2		0x09
+#define SM5703_REG_STATUS3		0x0A
+#define SM5703_REG_STATUS4		0x0B
+
+/* Charger control registers */
+#define SM5703_REG_CNTL			0x0C
+#define SM5703_REG_VBUSCNTL		0x0D
+#define SM5703_REG_CHGCNTL1		0x0E
+#define SM5703_REG_CHGCNTL2		0x0F
+#define SM5703_REG_CHGCNTL3		0x10
+#define SM5703_REG_CHGCNTL4		0x11
+#define SM5703_REG_CHGCNTL5		0x12
+#define SM5703_REG_CHGCNTL6		0x13
+
+/* Flash LED / boost output control */
+#define SM5703_REG_FLEDCNTL6		0x19
+
+/* Regulator control registers */
+#define SM5703_REG_LDOOUT1CNTL		0x1A
+#define SM5703_REG_LDOOUT2CNTL		0x1B
+#define SM5703_REG_LDOOUT3CNTL		0x1C
+#define SM5703_REG_BUCKCNTL		0x1D
+#define SM5703_REG_DEVICE_ID		0x1E
+
+/* Extended charger/OTG registers */
+#define SM5703_REG_OTGCURRENTCNTL	0x60
+#define SM5703_REG_Q3LIMITCNTL		0x66
+#define SM5703_REG_STATUS5		0x6B
+
+/* STATUS1 bits */
+#define SM5703_STATUS1_AICL		BIT(0)
+#define SM5703_STATUS1_VBUSLIMIT	BIT(3)
+#define SM5703_STATUS1_OTGFAIL		BIT(7)
+
+/* STATUS2 bits */
+#define SM5703_STATUS2_NOBAT		BIT(4)
+
+/* STATUS3 bits */
+#define SM5703_STATUS3_CHGON		BIT(0)
+#define SM5703_STATUS3_TOPOFF		BIT(2)
+#define SM5703_STATUS3_DONE		BIT(3)
+
+/* STATUS5 bits */
+#define SM5703_STATUS5_VBUSOK		BIT(5)
+#define SM5703_STATUS5_VBUSUVLO		BIT(6)
+#define SM5703_STATUS5_VBUSOVP		BIT(7)
+
+/* CNTL (0x0C) fields */
+#define SM5703_OPERATION_MODE_MASK	GENMASK(2, 0)
+#define SM5703_OPERATION_MODE_SUSPEND	0x00
+#define SM5703_OPERATION_MODE_CHG_OFF	0x04
+#define SM5703_OPERATION_MODE_CHG_ON	0x05
+#define SM5703_OPERATION_MODE_FLASH_BST	0x06
+#define SM5703_OPERATION_MODE_USB_OTG	0x07
+#define SM5703_AUTOSET_MASK		BIT(4)
+
+/* VBUSCNTL (0x0D) fields */
+#define SM5703_VBUSLIMIT_MASK		GENMASK(5, 0)
+
+/* CHGCNTL2 (0x0F) fields */
+#define SM5703_FASTCHG_MASK		GENMASK(5, 0)
+
+/* CHGCNTL3 (0x10) fields */
+#define SM5703_BATREG_MASK		GENMASK(4, 0)
+
+/* CHGCNTL4 (0x11) fields */
+#define SM5703_TOPOFF_MASK		GENMASK(6, 3)
+#define SM5703_TOPOFF_SHIFT		3
+#define SM5703_AUTOSTOP_MASK		BIT(7)
+
+/* CHGCNTL5 (0x12) fields */
+#define SM5703_AICLTH_MASK		GENMASK(2, 0)
+#define SM5703_TOPOFF_TIMER_MASK	GENMASK(6, 5)
+#define SM5703_TOPOFF_TIMER_SHIFT	5
+#define SM5703_TOPOFF_TIMER_10M		0x0
+#define SM5703_TOPOFF_TIMER_20M		0x1
+#define SM5703_TOPOFF_TIMER_30M		0x2
+#define SM5703_TOPOFF_TIMER_45M		0x3
+#define SM5703_AICLEN_MASK		BIT(7)
+
+/* CHGCNTL6 (0x13) fields */
+#define SM5703_FREQSEL_MASK		GENMASK(3, 2)
+#define SM5703_FREQSEL_SHIFT		2
+#define SM5703_FREQSEL_3MHZ		0x0
+#define SM5703_FREQSEL_2P4MHZ		0x1
+#define SM5703_FREQSEL_1P5MHZ		0x2
+#define SM5703_FREQSEL_1P8MHZ		0x3
+
+/* FLEDCNTL6 (0x19) fields */
+#define SM5703_BSTOUT_MASK		GENMASK(3, 0)
+#define SM5703_BSTOUT_4P5		0x05
+#define SM5703_BSTOUT_5P0		0x0A
+#define SM5703_BSTOUT_5P1		0x0B
+
+/* OTGCURRENTCNTL (0x60) fields */
+#define SM5703_OTGCURRENT_MASK		GENMASK(1, 0)
+#define SM5703_OTGCURRENT_0P5A		0x00
+#define SM5703_OTGCURRENT_0P7A		0x01
+#define SM5703_OTGCURRENT_0P9A		0x02
+#define SM5703_OTGCURRENT_1P2A		0x03
+
+/* Q3LIMITCNTL (0x66) fields */
+#define SM5703_BST_IQ3LIMIT_MASK	BIT(7)
+#define SM5703_BST_IQ3LIMIT_SHIFT	7
+#define SM5703_BST_IQ3LIMIT_0P7X	0x0
+#define SM5703_BST_IQ3LIMIT_1X		0x1
+
+/* SM5703 virtual IRQ numbers (matching INT1..INT4 layout) */
+enum sm5703_irq {
+	/* INT1 */
+	SM5703_IRQ_AICL = 0,
+	SM5703_IRQ_BATOVP,
+	SM5703_IRQ_LOWBATT,
+	SM5703_IRQ_VBUSLIMIT,
+	SM5703_IRQ_DISLIMIT,
+	SM5703_IRQ_VSYSOLP,
+	SM5703_IRQ_OTGFAIL,
+
+	/* INT2 */
+	SM5703_IRQ_THEMREG,
+	SM5703_IRQ_THEMSHDN,
+	SM5703_IRQ_VSYSNG,
+	SM5703_IRQ_VSYSOK,
+	SM5703_IRQ_NOBAT,
+	SM5703_IRQ_PRETMROFF,
+	SM5703_IRQ_FASTTMROFF,
+
+	/* INT3 */
+	SM5703_IRQ_CHGON,
+	SM5703_IRQ_Q4FULLON,
+	SM5703_IRQ_TOPOFF,
+	SM5703_IRQ_DONE,
+	SM5703_IRQ_CHGRSTF,
+
+	/* INT4 */
+	SM5703_IRQ_FLEDSHORT,
+	SM5703_IRQ_FLEDOPEN,
+	SM5703_IRQ_BOOSTPOK_NG,
+	SM5703_IRQ_BOOSTPOK,
+	SM5703_IRQ_ABSTMRON,
+
+	SM5703_IRQ_NR,
+};
+
+struct sm5703_dev {
+	struct device *dev;
+	struct regmap *regmap;
+	struct regmap_irq_chip_data *irq_data;
+	struct gpio_desc *mrstb_gpio;
+	int irq;
+};
+
+#endif /* __LINUX_MFD_SM5703_H */
