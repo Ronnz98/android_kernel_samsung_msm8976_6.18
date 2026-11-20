@@ -8,6 +8,9 @@
 
 #include <linux/adreno-smmu-priv.h>
 #include <linux/io-pgtable.h>
+#include <linux/iommu.h>
+#include <linux/qcom-io-pgtable.h>
+#include <linux/io-pgtable.h>
 /*
  * These defines control the address range for allocations that
  * are mapped into all pagetables.
@@ -121,6 +124,13 @@
  * @stalled_on_fault: Flag when set indicates that this iommu device is stalled
  * on a page fault
  */
+#ifndef IOMMU_FAULT_TRANSLATION
+#define IOMMU_FAULT_TRANSLATION		(1 << 2)
+#define IOMMU_FAULT_PERMISSION		(1 << 3)
+#define IOMMU_FAULT_EXTERNAL		(1 << 4)
+#define IOMMU_FAULT_TRANSACTION_STALLED	(1 << 5)
+#endif
+
 struct kgsl_iommu_context {
 	struct platform_device *pdev;
 	const char *name;
