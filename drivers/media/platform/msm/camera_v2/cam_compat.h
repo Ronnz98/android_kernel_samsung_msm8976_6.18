@@ -13,9 +13,19 @@
 #include <linux/pm_qos.h>
 #include <linux/pm_wakeup.h>
 #include <linux/completion.h>
+#include <linux/slab.h>
 #include <linux/string.h>
+#include <linux/timer.h>
 #include <media/media-entity.h>
 #include <uapi/linux/media-bus-format.h>
+
+#ifndef del_timer
+#define del_timer(t) timer_delete(t)
+#endif
+
+#ifndef kzfree
+#define kzfree(p) kfree_sensitive(p)
+#endif
 
 #ifndef INIT_COMPLETION
 #define INIT_COMPLETION(x) reinit_completion(&(x))
@@ -24,6 +34,35 @@
 #ifndef strlcpy
 #define strlcpy(dst, src, size) strscpy(dst, src, size)
 #endif
+
+static inline size_t cam_strlcat(char *dest, const char *src, size_t count)
+{
+	size_t dsize = strlen(dest);
+	size_t len = strlen(src);
+	size_t res = dsize + len;
+
+	if (dsize >= count)
+		return res;
+	dest += dsize;
+	count -= dsize;
+	if (len >= count)
+		len = count - 1;
+	memcpy(dest, src, len);
+	dest[len] = 0;
+	return res;
+}
+#ifndef strlcat
+#define strlcat(dst, src, size) cam_strlcat(dst, src, size)
+#endif
+
+#define timeval __kernel_old_timeval
+#define timespec timespec64
+#define do_gettimeofday(tv) cam_get_realtime_tv(tv)
+#define ktime_get_ts(ts) ktime_get_ts64(ts)
+
+#define MSM_BUS_MASTER_VFE 1
+#define MSM_BUS_MASTER_CPP 2
+#define MSM_BUS_SLAVE_EBI_CH0 512
 
 #ifndef V4L2_MBUS_FMT_SBGGR10_1X10
 #define V4L2_MBUS_FMT_SBGGR10_1X10 MEDIA_BUS_FMT_SBGGR10_1X10

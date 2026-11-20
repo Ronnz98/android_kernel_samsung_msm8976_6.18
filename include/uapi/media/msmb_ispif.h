@@ -60,6 +60,9 @@ enum msm_ispif_cid {
 	CID_MAX
 };
 
+#ifdef __KERNEL__
+#define CSID_MAX MSM_ISPIF_CSID_MAX
+#endif
 enum msm_ispif_csid {
 	CSID0,
 	CSID1,
