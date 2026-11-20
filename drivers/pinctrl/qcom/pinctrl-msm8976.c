@@ -433,6 +433,8 @@ enum msm8976_functions {
 	msm_mux_pri_mi2s_mclk_a,
 	msm_mux_sec_mi2s_mclk_a,
 	msm_mux_cam_mclk,
+	msm_mux_camss_gp0,
+	msm_mux_camss_gp1,
 	msm_mux_cci0_i2c,
 	msm_mux_cci1_i2c,
 	msm_mux_blsp1_spi,
@@ -622,6 +624,12 @@ static const char * const sec_mi2s_mclk_a_groups[] = {
 };
 static const char * const cam_mclk_groups[] = {
 	"gpio26", "gpio27", "gpio28",
+};
+static const char * const camss_gp0_groups[] = {
+	"gpio31",
+};
+static const char * const camss_gp1_groups[] = {
+	"gpio32",
 };
 static const char * const cci0_i2c_groups[] = {
 	"gpio30", "gpio29",
@@ -849,6 +857,8 @@ static const struct pinfunction msm8976_functions[] = {
 	MSM_PIN_FUNCTION(pri_mi2s_mclk_a),
 	MSM_PIN_FUNCTION(sec_mi2s_mclk_a),
 	MSM_PIN_FUNCTION(cam_mclk),
+	MSM_PIN_FUNCTION(camss_gp0),
+	MSM_PIN_FUNCTION(camss_gp1),
 	MSM_PIN_FUNCTION(cci0_i2c),
 	MSM_PIN_FUNCTION(cci1_i2c),
 	MSM_PIN_FUNCTION(blsp1_spi),
@@ -946,8 +956,8 @@ static const struct msm_pingroup msm8976_groups[] = {
 	PINGROUP(28, cam_mclk, NA, NA, NA, NA, qdss_tracedata_b, NA, NA, NA),
 	PINGROUP(29, cci0_i2c, NA, NA, NA, NA, qdss_tracedata_b, NA, NA, NA),
 	PINGROUP(30, cci0_i2c, NA, NA, NA, NA, NA, qdss_tracedata_b, NA, NA),
-	PINGROUP(31, NA, NA, NA, NA, NA, NA, NA, qdss_tracedata_b, NA),
-	PINGROUP(32, NA, NA, NA, NA, NA, NA, NA, NA, NA),
+	PINGROUP(31, NA, camss_gp0, NA, NA, NA, NA, NA, qdss_tracedata_b, NA),
+	PINGROUP(32, NA, camss_gp1, NA, NA, NA, NA, NA, NA, NA),
 	PINGROUP(33, NA, NA, NA, NA, NA, NA, qdss_tracedata_b, NA, NA),
 	PINGROUP(34, NA, NA, NA, NA, NA, NA, NA, NA, qdss_tracedata_b),
 	PINGROUP(35, NA, NA, NA, NA, NA, NA, NA, NA, qdss_tracedata_b),
