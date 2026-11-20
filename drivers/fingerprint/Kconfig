@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+menuconfig SENSORS_FINGERPRINT
+	bool "Fingerprint sensor devices"
+	help
+	  Say Y here to enable support for Samsung fingerprint sensor drivers.
+
+if SENSORS_FINGERPRINT
+
+config SENSORS_FINGERPRINT_SYSFS
+	bool "Fingerprint sensor sysfs class support"
+	default y
+	help
+	  Creates /sys/class/fingerprint/fingerprint/{type_check,name,vendor}
+	  expected by Samsung fingerprint HAL and init scripts.
+
+config SENSORS_VFS7XXX
+	tristate "Validity/Synaptics VFS7xxx fingerprint sensor support"
+	depends on OF
+	help
+	  Say Y here to enable support for the Validity/Synaptics VFS7xxx
+	  fingerprint sensor (/dev/vfsspi).
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called vfs7xxx.
+
+config SENSORS_FPRINT_SECURE
+	bool "TrustZone secure SPI mode for fingerprint sensor"
+	depends on SENSORS_VFS7XXX
+	default y
+	help
+	  Enable TrustZone-owned SPI mode (ENABLE_SENSORS_FPRINT_SECURE).
+	  In this mode the Linux driver manages power, reset, DRDY IRQ,
+	  and BLSP SPI clocks via /dev/vfsspi ioctls while TrustZone performs
+	  the actual SPI data transfers.
+
+config SENSORS_FP_LOCKSCREEN_MODE
+	bool "Fingerprint lockscreen wakeup mode support"
+	depends on SENSORS_FPRINT_SECURE
+	default y
+	help
+	  Support VFSSPI_IOCTL_SET_LOCKSCREEN ioctl for Samsung fingerprint
+	  daemon lockscreen wakeup handling.
+
+endif
