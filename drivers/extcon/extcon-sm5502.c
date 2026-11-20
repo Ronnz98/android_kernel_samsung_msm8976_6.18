@@ -45,6 +45,7 @@ struct sm5502_muic_info {
 	int irq;
 	bool irq_attach;
 	bool irq_detach;
+	unsigned int prev_cable_type;
 	struct work_struct irq_work;
 
 	struct mutex mutex;
@@ -67,6 +68,7 @@ struct sm5502_type {
 	unsigned int num_reg_data;
 
 	unsigned int otg_dev_type1;
+	unsigned int detect_delay_ms;
 	int (*parse_irq)(struct sm5502_muic_info *info, int irq_type);
 };
 
@@ -125,11 +127,29 @@ static struct reg_data sm5504_reg_data[] = {
 	},
 };
 
+/* Default value of SM5703 register to bring up MUIC device. */
+static struct reg_data sm5703_reg_data[] = {
+	{
+		.reg = SM5502_REG_TIMING_SET1,
+		.val = TIMING_ADC_DET_200MS |
+		       (TIMING_KEY_PRESS_100MS << SM5502_REG_TIMING_SET1_KEY_PRESS_SHIFT),
+		.invert = true,
+	}, {
+		.reg = SM5502_REG_CONTROL,
+		.val = SM5502_REG_CONTROL_SW_OPEN_MASK |
+		       SM5502_REG_CONTROL_RAW_DATA_MASK |
+		       SM5502_REG_CONTROL_MANUAL_SW_MASK |
+		       SM5502_REG_CONTROL_WAIT_MASK,
+		.invert = true,
+	},
+};
+
 /* List of detectable cables */
 static const unsigned int sm5502_extcon_cable[] = {
 	EXTCON_USB,
 	EXTCON_USB_HOST,
 	EXTCON_CHG_USB_SDP,
+	EXTCON_CHG_USB_CDP,
 	EXTCON_CHG_USB_DCP,
 	EXTCON_NONE,
 };
@@ -180,6 +200,7 @@ enum sm5502_muic_acc_type {
 							/* |Dev Type1|--ADC| */
 	SM5502_MUIC_ADC_GROUND_USB_OTG = 0x80,		/* |      100|00000| */
 	SM5502_MUIC_ADC_OPEN_USB = 0x5f,		/* |      010|11111| */
+	SM5502_MUIC_ADC_OPEN_USB_CDP = 0xbf,		/* |      101|11111| */
 	SM5502_MUIC_ADC_OPEN_TA = 0xdf,			/* |      110|11111| */
 	SM5502_MUIC_ADC_OPEN_USB_OTG = 0xff,		/* |      111|11111| */
 };
@@ -278,6 +299,43 @@ static const struct regmap_irq_chip sm5504_muic_irq_chip = {
 	.num_regs		= 2,
 	.irqs			= sm5504_irqs,
 	.num_irqs		= ARRAY_SIZE(sm5504_irqs),
+};
+
+/* List of supported interrupts for SM5703 */
+static struct muic_irq sm5703_muic_irqs[] = {
+	{ SM5703_IRQ_INT1_ATTACH,	"muic-attach" },
+	{ SM5703_IRQ_INT1_DETACH,	"muic-detach" },
+	{ SM5703_IRQ_INT1_OVP_EVENT,	"muic-ovp-event" },
+	{ SM5703_IRQ_INT1_OVP_DIS,	"muic-ovp-dis" },
+	{ SM5703_IRQ_INT2_VBUS_OFF,	"muic-vbus-off" },
+	{ SM5703_IRQ_INT2_ADC_CHG,	"muic-adc-chg" },
+	{ SM5703_IRQ_INT2_MHL,		"muic-mhl" },
+	{ SM5703_IRQ_INT2_RID_CHARGER,	"muic-rid-charger" },
+	{ SM5703_IRQ_INT2_VBUSDET_ON,	"muic-vbusdet-on" },
+};
+
+static const struct regmap_irq sm5703_irqs[] = {
+	/* INT1 interrupts */
+	{ .reg_offset = 0, .mask = SM5703_IRQ_INT1_ATTACH_MASK, },
+	{ .reg_offset = 0, .mask = SM5703_IRQ_INT1_DETACH_MASK, },
+	{ .reg_offset = 0, .mask = SM5703_IRQ_INT1_OVP_EVENT_MASK, },
+	{ .reg_offset = 0, .mask = SM5703_IRQ_INT1_OVP_DIS_MASK, },
+
+	/* INT2 interrupts */
+	{ .reg_offset = 1, .mask = SM5703_IRQ_INT2_VBUS_OFF_MASK, },
+	{ .reg_offset = 1, .mask = SM5703_IRQ_INT2_ADC_CHG_MASK, },
+	{ .reg_offset = 1, .mask = SM5703_IRQ_INT2_MHL_MASK, },
+	{ .reg_offset = 1, .mask = SM5703_IRQ_INT2_RID_CHARGER_MASK, },
+	{ .reg_offset = 1, .mask = SM5703_IRQ_INT2_VBUSDET_ON_MASK, },
+};
+
+static const struct regmap_irq_chip sm5703_muic_irq_chip = {
+	.name			= "sm5703",
+	.status_base		= SM5502_REG_INT1,
+	.mask_base		= SM5502_REG_INTMASK1,
+	.num_regs		= 2,
+	.irqs			= sm5703_irqs,
+	.num_irqs		= ARRAY_SIZE(sm5703_irqs),
 };
 
 /* Define regmap configuration of SM5502 for I2C communication  */
@@ -447,14 +505,32 @@ static unsigned int sm5502_muic_get_cable_type(struct sm5502_muic_info *info)
 		case SM5502_REG_DEV_TYPE1_USB_SDP_MASK:
 			cable_type = SM5502_MUIC_ADC_OPEN_USB;
 			break;
+		case SM5502_REG_DEV_TYPE1_USB_CHG_MASK:
+			cable_type = SM5502_MUIC_ADC_OPEN_USB_CDP;
+			break;
 		case SM5502_REG_DEV_TYPE1_DEDICATED_CHG_MASK:
+		case SM5502_REG_DEV_TYPE1_CAR_KIT_CHARGER_MASK:
 			cable_type = SM5502_MUIC_ADC_OPEN_TA;
 			break;
-		default:
+		default: {
+			unsigned int dev_type3 = 0;
+
+			if (!regmap_read(info->regmap, SM5502_REG_DEV_TYPE3,
+					 &dev_type3)) {
+				if (dev_type3 & SM5703_REG_DEV_TYPE3_U200_CHG_MASK) {
+					cable_type = SM5502_MUIC_ADC_OPEN_TA;
+					break;
+				}
+				if (dev_type3 & SM5703_REG_DEV_TYPE3_DCD_OUT_SDP_MASK) {
+					cable_type = SM5502_MUIC_ADC_OPEN_USB;
+					break;
+				}
+			}
 			dev_dbg(info->dev,
-				"cannot identify the cable type: adc(0x%x)\n",
-				adc);
+				"cannot identify the cable type: adc(0x%x), dev_type1(0x%x), dev_type3(0x%x)\n",
+				adc, dev_type1, dev_type3);
 			return -EINVAL;
+		}
 		}
 		break;
 	default:
@@ -469,7 +545,6 @@ static unsigned int sm5502_muic_get_cable_type(struct sm5502_muic_info *info)
 static int sm5502_muic_cable_handler(struct sm5502_muic_info *info,
 				     bool attached)
 {
-	static unsigned int prev_cable_type = SM5502_MUIC_ADC_GROUND;
 	unsigned int cable_type = SM5502_MUIC_ADC_GROUND;
 	unsigned int con_sw = DM_DP_SWITCH_OPEN;
 	unsigned int vbus_sw = VBUSIN_SWITCH_OPEN;
@@ -477,14 +552,17 @@ static int sm5502_muic_cable_handler(struct sm5502_muic_info *info,
 	int ret;
 
 	/* Get the type of attached or detached cable */
-	if (attached)
+	if (attached) {
 		cable_type = sm5502_muic_get_cable_type(info);
-	else
-		cable_type = prev_cable_type;
-	prev_cable_type = cable_type;
+		info->prev_cable_type = cable_type;
+	} else {
+		cable_type = info->prev_cable_type;
+		info->prev_cable_type = SM5502_MUIC_ADC_GROUND;
+	}
 
 	switch (cable_type) {
 	case SM5502_MUIC_ADC_OPEN_USB:
+	case SM5502_MUIC_ADC_OPEN_USB_CDP:
 		id	= EXTCON_USB;
 		con_sw	= DM_DP_SWITCH_USB;
 		vbus_sw	= VBUSIN_SWITCH_VBUSOUT_WITH_USB;
@@ -513,8 +591,11 @@ static int sm5502_muic_cable_handler(struct sm5502_muic_info *info,
 
 	/* Change the state of external accessory */
 	extcon_set_state_sync(info->edev, id, attached);
-	if (id == EXTCON_USB)
+	if (cable_type == SM5502_MUIC_ADC_OPEN_USB)
 		extcon_set_state_sync(info->edev, EXTCON_CHG_USB_SDP,
+					attached);
+	else if (cable_type == SM5502_MUIC_ADC_OPEN_USB_CDP)
+		extcon_set_state_sync(info->edev, EXTCON_CHG_USB_CDP,
 					attached);
 
 	return 0;
@@ -607,6 +688,29 @@ static int sm5504_parse_irq(struct sm5502_muic_info *info, int irq_type)
 	return 0;
 }
 
+static int sm5703_parse_irq(struct sm5502_muic_info *info, int irq_type)
+{
+	switch (irq_type) {
+	case SM5703_IRQ_INT1_ATTACH:
+		info->irq_attach = true;
+		break;
+	case SM5703_IRQ_INT1_DETACH:
+		info->irq_detach = true;
+		break;
+	case SM5703_IRQ_INT1_OVP_EVENT:
+	case SM5703_IRQ_INT1_OVP_DIS:
+	case SM5703_IRQ_INT2_VBUS_OFF:
+	case SM5703_IRQ_INT2_ADC_CHG:
+	case SM5703_IRQ_INT2_MHL:
+	case SM5703_IRQ_INT2_RID_CHARGER:
+	case SM5703_IRQ_INT2_VBUSDET_ON:
+	default:
+		break;
+	}
+
+	return 0;
+}
+
 static irqreturn_t sm5502_muic_irq_handler(int irq, void *data)
 {
 	struct sm5502_muic_info *info = data;
@@ -633,10 +737,12 @@ static void sm5502_muic_detect_cable_wq(struct work_struct *work)
 				struct sm5502_muic_info, wq_detcable);
 	int ret;
 
+	mutex_lock(&info->mutex);
 	/* Notify the state of connector cable or not  */
 	ret = sm5502_muic_cable_handler(info, true);
 	if (ret < 0)
 		dev_warn(info->dev, "failed to detect cable state\n");
+	mutex_unlock(&info->mutex);
 }
 
 static void sm5502_init_dev_type(struct sm5502_muic_info *info)
@@ -765,7 +871,9 @@ static int sm5022_muic_i2c_probe(struct i2c_client *i2c)
 	 */
 	INIT_DELAYED_WORK(&info->wq_detcable, sm5502_muic_detect_cable_wq);
 	queue_delayed_work(system_power_efficient_wq, &info->wq_detcable,
-			msecs_to_jiffies(DELAY_MS_DEFAULT));
+			msecs_to_jiffies(info->type->detect_delay_ms ?
+					 info->type->detect_delay_ms :
+					 DELAY_MS_DEFAULT));
 
 	/* Initialize SM5502 device and print vendor id and version id */
 	sm5502_init_dev_type(info);
@@ -793,10 +901,21 @@ static const struct sm5502_type sm5504_data = {
 	.parse_irq = sm5504_parse_irq,
 };
 
+static const struct sm5502_type sm5703_data = {
+	.muic_irqs = sm5703_muic_irqs,
+	.num_muic_irqs = ARRAY_SIZE(sm5703_muic_irqs),
+	.irq_chip = &sm5703_muic_irq_chip,
+	.reg_data = sm5703_reg_data,
+	.num_reg_data = ARRAY_SIZE(sm5703_reg_data),
+	.otg_dev_type1 = SM5502_REG_DEV_TYPE1_USB_OTG_MASK,
+	.detect_delay_ms = 500,
+	.parse_irq = sm5703_parse_irq,
+};
+
 static const struct of_device_id sm5502_dt_match[] = {
 	{ .compatible = "siliconmitus,sm5502-muic", .data = &sm5502_data },
 	{ .compatible = "siliconmitus,sm5504-muic", .data = &sm5504_data },
-	{ .compatible = "siliconmitus,sm5703-muic", .data = &sm5502_data },
+	{ .compatible = "siliconmitus,sm5703-muic", .data = &sm5703_data },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, sm5502_dt_match);
@@ -829,7 +948,7 @@ static SIMPLE_DEV_PM_OPS(sm5502_muic_pm_ops,
 static const struct i2c_device_id sm5502_i2c_id[] = {
 	{ "sm5502", (kernel_ulong_t)&sm5502_data },
 	{ "sm5504", (kernel_ulong_t)&sm5504_data },
-	{ "sm5703-muic", (kernel_ulong_t)&sm5502_data },
+	{ "sm5703-muic", (kernel_ulong_t)&sm5703_data },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, sm5502_i2c_id);
