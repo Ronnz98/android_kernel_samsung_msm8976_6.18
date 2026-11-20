@@ -14,6 +14,7 @@
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/power/qcom-rpmpd.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	interrupt-parent = <&intc>;
@@ -670,7 +671,7 @@
 			};
 
 			tsens_s5_p2: s5-p2@223 {
-				reg = <0x224 0x1>;
+				reg = <0x223 0x1>;
 				bits = <2 6>;
 			};
 
@@ -690,7 +691,7 @@
 			};
 
 			tsens_s7_p2: s7-p2@226 {
-				reg = <0x226 0x2>;
+				reg = <0x226 0x1>;
 				bits = <2 6>;
 			};
 
@@ -1941,19 +1942,26 @@
 
 			trips {
 				cpu4_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				cpu4_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				cpu4_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				cpu4_crit: cpu-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu4_alert0>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -1965,19 +1973,26 @@
 
 			trips {
 				cpu5_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				cpu5_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				cpu5_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				cpu5_crit: cpu-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu5_alert0>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -1989,19 +2004,26 @@
 
 			trips {
 				cpu6_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				cpu6_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				cpu6_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				cpu6_crit: cpu-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu6_alert0>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -2013,19 +2035,26 @@
 
 			trips {
 				cpu7_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				cpu7_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				cpu7_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				cpu7_crit: cpu-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu7_alert0>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -2037,19 +2066,26 @@
 
 			trips {
 				l2_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				l2_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				l2_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				l2_crit: l2-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&l2_alert0>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -2061,19 +2097,26 @@
 
 			trips {
 				cpu0_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				cpu0_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				cpu0_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				cpu0_crit: cpu-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu0_alert0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -2085,17 +2128,17 @@
 
 			trips {
 				gpu_alert0: trip-point0 {
-					temperature = <50000>;
-					hysteresis = <2000>;
-					type = "hot";
-				};
-				gpu_alert1: trip-point1 {
-					temperature = <55000>;
+					temperature = <75000>;
 					hysteresis = <2000>;
 					type = "passive";
 				};
+				gpu_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "hot";
+				};
 				gpu_crit: gpu-crit {
-					temperature = <75000>;
+					temperature = <115000>;
 					hysteresis = <2000>;
 					type = "critical";
 				};

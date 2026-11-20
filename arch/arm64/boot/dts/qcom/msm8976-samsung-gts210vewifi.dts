@@ -284,6 +284,26 @@
 		};
 
 		/*
+		 * Fix msm8976.dtsi overlap: stock gts210vewifi r04 has no
+		 * tz-apps@8dd00000 and disables WCNSS; lpass/reloc uses 31 MB
+		 * (0x8c200000..0x8e100000), venus uses 5 MB (0x8e100000..0x8e600000),
+		 * and LK uses 3 MB (0x8f600000..0x8f900000).
+		 */
+		/delete-node/ wcnss@8d200000;
+		/delete-node/ tz-apps@8dd00000;
+		/delete-node/ memory@8da00000;
+
+		venus_mem: venus@8e100000 {
+			reg = <0x0 0x8e100000 0x0 0x500000>;
+			no-map;
+		};
+
+		lk_mem: lk@8f600000 {
+			reg = <0x0 0x8f600000 0x0 0x300000>;
+			no-map;
+		};
+
+		/*
 		 * Samsung sec-debug. The stock klog region at 0xa01ff000
 		 * lies inside it.
 		 */
@@ -764,6 +784,15 @@
 	vdda3p3-supply = <&pm8950_l13>;
 
 	status = "okay";
+};
+
+&lpass_mem {
+	reg = <0x0 0x8c200000 0x0 0x1f00000>;
+};
+
+&wcnss {
+	/delete-property/ memory-region;
+	status = "disabled";
 };
 
 &xo_board {

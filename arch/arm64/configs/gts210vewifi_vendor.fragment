@@ -1,0 +1,103 @@
+# Candidate extra config fragment for Samsung Galaxy Tab S2 9.7 Wi-Fi
+# (SM-T813, gts210vewifi, MSM8976) on Android Common Kernel 6.18.
+#
+# Merge on top of:
+#   gki_defconfig + gts210vewifi_gki.fragment + gts210vewifi_kgsl.fragment
+#
+# Every symbol below has been verified to exist in 6.18 Kconfig with all
+# arm64 dependencies satisfied in the resolved baseline .config.
+
+# ----------------------------------------------------------------------
+# P0: Critical fixes for drivers/DT nodes already present in the tree
+# ----------------------------------------------------------------------
+
+# Fix USB HS 28nm femtophy (msm8976.dtsi uses "qcom,usb-hs-28nm-femtophy",
+# NOT the ULPI phy-qcom-usb-hs driver). Without this, usb_hs_phy never
+# probes and otg stays deferred forever (no USB / no ADB).
+CONFIG_PHY_QCOM_USB_HS_28NM=y
+
+# PS_HOLD poweroff/restart ("qcom,pshold" at 0x4ab000)
+CONFIG_POWER_RESET_MSM=y
+
+# PM8950 PON ("qcom,pm8916-pon" at 0x800): required both for PON reboot
+# modes AND to call devm_of_platform_populate() so pm8941-pwrkey (Power)
+# and pm8941-resin (Vol Down) actually probe.
+CONFIG_POWER_RESET_QCOM_PON=y
+
+# IMEM syscon reboot-mode (0x0860065c) for Samsung bootloader/recovery/download
+CONFIG_SYSCON_REBOOT_MODE=y
+
+# Fix silent drop of ATH10K/ATH10K_SDIO (gki_defconfig disables WLAN_VENDOR_ATH)
+CONFIG_WLAN_VENDOR_ATH=y
+CONFIG_ATH10K=m
+CONFIG_ATH10K_SDIO=m
+
+# Built-in ZRAM so /sys/block/zram0 exists during init.qcom.rc "on early-init"
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
+
+# ----------------------------------------------------------------------
+# P1: Core SoC, watchdog, RNG, crypto, socinfo, USB tethering, BT, HID
+# ----------------------------------------------------------------------
+
+# KPSS hardware watchdog ("qcom,kpss-wdt" at 0xb017000)
+CONFIG_QCOM_WDT=y
+
+# Hardware PRNG ("qcom,prng" at 0x22000, already in msm8976.dtsi)
+CONFIG_CRYPTO_DEV_QCOM_RNG=y
+
+# Qualcomm Crypto Engine ("qcom,crypto-v5.1" at 0x73a000 + cryptobam)
+CONFIG_CRYPTO_DEV_QCE=y
+
+# Exposes /sys/devices/soc0/* (needed by thermal-engine and QCOM HALs)
+CONFIG_QCOM_SOCINFO=y
+
+# USB ConfigFS RNDIS tethering
+CONFIG_USB_CONFIGFS_RNDIS=y
+
+# Bluetooth PAN tethering (other BT_HCIUART_QCA/RFCOMM/HIDP already enabled)
+CONFIG_BT_BNEP=m
+
+# Samsung USB/BT keyboard & accessory HID quirks
+CONFIG_HID_SAMSUNG=m
+
+# GPIO LEDs support
+CONFIG_LEDS_GPIO=y
+
+# ----------------------------------------------------------------------
+# P1: Remoteprocs (ADSP/LPASS PIL) & QDSP6 Audio stack
+# ----------------------------------------------------------------------
+
+# ADSP/LPASS Peripheral Authentication Service ("qcom,msm8953-adsp-pil")
+CONFIG_QCOM_Q6V5_PAS=y
+CONFIG_QCOM_SYSMON=y
+
+# Remote filesystem shared memory region (for MPSS/GNSS)
+CONFIG_QCOM_RMTFS_MEM=y
+
+# Asynchronous Packet Router (SMD channel "apr_audio_svc") & FastRPC
+CONFIG_QCOM_APR=m
+CONFIG_QCOM_FASTRPC=m
+
+# Mainline QMI IPC Router over SMD (note: legacy blobs use AF_MSM_IPC)
+CONFIG_QRTR=m
+CONFIG_QRTR_SMD=m
+
+# QDSP6 ASoC stack (q6core/q6afe/q6asm/q6adm/q6routing + msm8916-qdsp6-sndcard)
+CONFIG_SND_SOC_QCOM=m
+CONFIG_SND_SOC_QDSP6=m
+CONFIG_SND_SOC_APQ8016_SBC=m
+
+# ----------------------------------------------------------------------
+# P2: Optional / requires small driver table additions in 6.18 before use
+# ----------------------------------------------------------------------
+
+# Modem/GNSS PIL (needs qcom,msm8976-mss-pil entry in qcom_q6v5_mss.c)
+# CONFIG_QCOM_Q6V5_MSS=m
+
+# Mainline Venus V4L2 codec (needs qcom,msm8976-venus entry in venus/core.c
+# and V4L2 C2 userspace; incompatible with legacy msm_vidc OMX blobs)
+# CONFIG_VIDEO_QCOM_VENUS=m
+
+# Silence GKI_HIDDEN_DRM_CONFIGS -> DRM_MIPI_DSI unmet-dep warning with DRM disabled
+# CONFIG_GKI_HIDDEN_DRM_CONFIGS is not set
