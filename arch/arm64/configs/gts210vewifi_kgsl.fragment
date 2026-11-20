@@ -1,3 +1,12 @@
+# Disable mainline DRM display/GPU drivers (we use KGSL + fbdev MDSS + dma-buf).
+# CONFIG_DRM_MSM is not set
+# CONFIG_DRM_MSM_MDP5 is not set
+# CONFIG_DRM_MSM_DSI is not set
+# CONFIG_DRM_MSM_DSI_28NM_PHY is not set
+# CONFIG_DRM_SIMPLEDRM is not set
+# CONFIG_DRM_ACCEL is not set
+# CONFIG_DRM is not set
+
 # Qualcomm KGSL (msm-5.10) for SM-T813 / gts210vewifi (Adreno 510).
 # Merge on top of gki_defconfig + gts210vewifi_gki.fragment.
 #

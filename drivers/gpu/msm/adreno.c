@@ -1047,7 +1047,7 @@ const char *adreno_get_gpu_model(struct kgsl_device *device)
 	if (!ret)
 		strscpy(gpu_model, model, sizeof(gpu_model));
 	else
-		scnprintf(gpu_model, sizeof(gpu_model), "Adreno%d%d%dv%d",
+		scnprintf(gpu_model, sizeof(gpu_model), "Adreno%lu%lu%luv%lu",
 			ADRENO_CHIPID_CORE(ADRENO_DEVICE(device)->chipid),
 			ADRENO_CHIPID_MAJOR(ADRENO_DEVICE(device)->chipid),
 			ADRENO_CHIPID_MINOR(ADRENO_DEVICE(device)->chipid),

@@ -256,7 +256,7 @@ out:
 	return ret;
 }
 
-static void kgsl_sync_timeline_value_str(struct dma_fence *fence,
+static void __maybe_unused kgsl_sync_timeline_value_str(struct dma_fence *fence,
 					char *str, int size)
 {
 	struct kgsl_sync_fence *kfence = (struct kgsl_sync_fence *)fence;
@@ -299,7 +299,7 @@ put_timeline:
 	kgsl_sync_timeline_put(ktimeline);
 }
 
-static void kgsl_sync_fence_value_str(struct dma_fence *fence,
+static void __maybe_unused kgsl_sync_fence_value_str(struct dma_fence *fence,
 					char *str, int size)
 {
 	struct kgsl_sync_fence *kfence = (struct kgsl_sync_fence *)fence;
@@ -885,7 +885,7 @@ static const char *kgsl_syncsource_driver_name(struct dma_fence *fence)
 	return "kgsl-syncsource-timeline";
 }
 
-static void kgsl_syncsource_fence_value_str(struct dma_fence *fence,
+static void __maybe_unused kgsl_syncsource_fence_value_str(struct dma_fence *fence,
 						char *str, int size)
 {
 	/*

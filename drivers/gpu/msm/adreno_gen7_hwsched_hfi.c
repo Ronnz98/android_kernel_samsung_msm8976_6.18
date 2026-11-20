@@ -1934,7 +1934,7 @@ static void populate_ibs(struct adreno_device *adreno_dev,
 
 #define DISPQ_IRQ_BIT(_idx) BIT((_idx) + HFI_DSP_IRQ_BASE)
 
-int gen7_gmu_context_queue_write(struct adreno_device *adreno_dev,
+static int gen7_gmu_context_queue_write(struct adreno_device *adreno_dev,
 	struct kgsl_memdesc *gmu_context_queue, u32 *msg, u32 size_bytes,
 	struct kgsl_drawobj *drawobj, struct adreno_submit_time *time)
 {
@@ -2024,7 +2024,7 @@ static int add_gmu_waiter(struct adreno_device *adreno_dev,
 
 	if (ret)
 		dev_err_ratelimited(device->dev,
-			"Failed to add GMU as waiter ret:%d fence ctx:%ld ts:%ld\n",
+			"Failed to add GMU as waiter ret:%d fence ctx:%llu ts:%llu\n",
 			ret, fence->context, fence->seqno);
 
 	return ret;

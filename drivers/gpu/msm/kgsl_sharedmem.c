@@ -1140,7 +1140,7 @@ static void _kgsl_free_pages(struct kgsl_memdesc *memdesc, unsigned int pcount)
 }
 #endif
 
-static void kgsl_free_pages_from_sgt(struct kgsl_memdesc *memdesc)
+static void __maybe_unused kgsl_free_pages_from_sgt(struct kgsl_memdesc *memdesc)
 {
 	int i;
 	struct scatterlist *sg;

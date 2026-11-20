@@ -107,15 +107,23 @@ int kgsl_busmon_get_dev_status(struct device *dev,
 			struct devfreq_dev_status *stat);
 int kgsl_busmon_get_cur_freq(struct device *dev, unsigned long *freq);
 
+#ifdef CONFIG_DEVFREQ_GOV_QCOM_ADRENO_TZ
 int msm_adreno_tz_init(void);
-
 int msm_adreno_tz_reinit(struct devfreq *devfreq);
-
 void msm_adreno_tz_exit(void);
+#else
+static inline int msm_adreno_tz_init(void) { return 0; }
+static inline int msm_adreno_tz_reinit(struct devfreq *devfreq) { return 0; }
+static inline void msm_adreno_tz_exit(void) {}
+#endif
 
+#ifdef CONFIG_DEVFREQ_GOV_QCOM_GPUBW_MON
 int devfreq_gpubw_init(void);
-
 void devfreq_gpubw_exit(void);
+#else
+static inline int devfreq_gpubw_init(void) { return 0; }
+static inline void devfreq_gpubw_exit(void) {}
+#endif
 
 void kgsl_pwrscale_fast_bus_hint(bool on);
 #endif

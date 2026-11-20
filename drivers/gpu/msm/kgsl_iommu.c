@@ -77,7 +77,7 @@ static const struct iommu_flush_ops kgsl_iopgtbl_tlb_ops = {
 	.tlb_add_page = _tlb_add_page,
 };
 
-static bool _iommu_domain_check_bool(struct iommu_domain *domain, int attr)
+static bool __maybe_unused _iommu_domain_check_bool(struct iommu_domain *domain, int attr)
 {
 	return false;
 }
@@ -302,14 +302,12 @@ static int _iopgtbl_map_page(struct io_pgtable_ops *ops, unsigned long iova,
 static int _iopgtbl_unmap(struct kgsl_iommu_pt *pt, u64 gpuaddr, size_t size)
 {
 	struct kgsl_device *device = KGSL_MMU_DEVICE(pt->base.mmu);
-	struct io_pgtable_ops *ops = pt->pgtbl_ops;
 	int ret = 0;
 
 	ret = _iopgtbl_unmap_pages(pt, gpuaddr, size);
 	if (ret)
 		return ret;
 
-flush:
 	/* Skip TLB Operations if GPU is in slumber */
 	if (mutex_trylock(&device->mutex)) {
 		if (device->state == KGSL_STATE_SLUMBER) {
@@ -1172,7 +1170,7 @@ static int kgsl_iommu_lpac_fault_handler(struct iommu_domain *domain,
 		addr, flags);
 }
 
-static int kgsl_iommu_secure_fault_handler(struct iommu_domain *domain,
+static int __maybe_unused kgsl_iommu_secure_fault_handler(struct iommu_domain *domain,
 	struct device *dev, unsigned long addr, int flags, void *token)
 {
 	struct kgsl_mmu *mmu = token;
@@ -1397,7 +1395,7 @@ static struct kgsl_pagetable *kgsl_iommu_default_pagetable(struct kgsl_mmu *mmu)
 }
 
 #if IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER)
-static struct kgsl_pagetable *kgsl_iommu_secure_pagetable(struct kgsl_mmu *mmu)
+static struct kgsl_pagetable __maybe_unused *kgsl_iommu_secure_pagetable(struct kgsl_mmu *mmu)
 {
 	struct kgsl_iommu_pt *iommu_pt;
 
@@ -1422,7 +1420,7 @@ static struct kgsl_pagetable *kgsl_iommu_secure_pagetable(struct kgsl_mmu *mmu)
 	return &iommu_pt->base;
 }
 #else
-static struct kgsl_pagetable *kgsl_iommu_secure_pagetable(struct kgsl_mmu *mmu)
+static struct kgsl_pagetable __maybe_unused *kgsl_iommu_secure_pagetable(struct kgsl_mmu *mmu)
 {
 	return ERR_PTR(-EPERM);
 }

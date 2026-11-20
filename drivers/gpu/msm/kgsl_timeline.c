@@ -218,7 +218,7 @@ static const char *timeline_get_timeline_name(struct dma_fence *fence)
 	return f->timeline->name;
 }
 
-static void timeline_get_value_str(struct dma_fence *fence,
+static void __maybe_unused timeline_get_value_str(struct dma_fence *fence,
 		char *str, int size)
 {
 	struct kgsl_timeline_fence *f = to_timeline_fence(fence);
