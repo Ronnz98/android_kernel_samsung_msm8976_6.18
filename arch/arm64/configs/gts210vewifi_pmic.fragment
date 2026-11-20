@@ -1,0 +1,6 @@
+# PMIC, Gen1 ADC-TM thermal monitor, PON/poweroff, and IMEM reboot modes
+# for Samsung Galaxy Tab S2 9.7 Wi-Fi (SM-T813, gts210vewifi)
+CONFIG_QCOM_SPMI_ADC_TM_GEN1=y
+CONFIG_POWER_RESET_QCOM_PON=y
+CONFIG_POWER_RESET_MSM=y
+CONFIG_SYSCON_REBOOT_MODE=y
