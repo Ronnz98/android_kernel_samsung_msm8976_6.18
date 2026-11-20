@@ -664,6 +664,23 @@ int qcom_vadc_scale(enum vadc_scale_fn_type scaletype,
 }
 EXPORT_SYMBOL(qcom_vadc_scale);
 
+u16 qcom_vadc_temp_volt_scale(const struct vadc_linear_graph *calib_graph,
+			      int temp)
+{
+	s64 code;
+	s32 voltage;
+
+	voltage = qcom_vadc_map_temp_voltage(adcmap_100k_104ef_104fb,
+					     ARRAY_SIZE(adcmap_100k_104ef_104fb),
+					     temp);
+
+	code = div64_s64((s64)voltage * calib_graph->dy, calib_graph->dx) +
+	       calib_graph->gnd;
+
+	return clamp_t(s64, code, VADC_MIN_ADC_CODE, VADC_MAX_ADC_CODE);
+}
+EXPORT_SYMBOL(qcom_vadc_temp_volt_scale);
+
 u16 qcom_adc_tm5_temp_volt_scale(unsigned int prescale_ratio,
 				 u32 full_scale_code_volt, int temp)
 {
