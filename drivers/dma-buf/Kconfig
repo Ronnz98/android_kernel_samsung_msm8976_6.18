@@ -92,4 +92,17 @@ menuconfig DMABUF_SYSFS_STATS
 
 source "drivers/dma-buf/heaps/Kconfig"
 
+config ION_COMPAT
+	tristate "Legacy /dev/ion ABI on top of DMA-BUF heaps"
+	depends on DMABUF_HEAPS
+	help
+	  Provide a /dev/ion character device implementing the pre-4.12
+	  (msm-3.10 staging) ION userspace ABI: ALLOC, FREE, SHARE, MAP,
+	  IMPORT, SYNC, CUSTOM and the MSM cache maintenance ioctls, for
+	  both 64-bit and 32-bit callers.  Buffers come from the "system",
+	  "system-uncached" and default CMA dma-heaps.
+
+	  Only needed to run prebuilt vendor binaries that open /dev/ion
+	  directly. Secure (content protection) heaps are not supported.
+
 endmenu
