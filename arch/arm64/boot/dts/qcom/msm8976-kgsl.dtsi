@@ -6,6 +6,8 @@
 	/delete-property/ operating-points-v2;
 	/delete-node/ opp-table;
 
+	/delete-property/ iommus;
+
 	reg = <0x01c00000 0x40000>;
 	reg-names = "kgsl_3d0_reg_memory";
 
@@ -141,4 +143,21 @@
 	};
 
 	status = "okay";
+};
+
+&soc {
+	kgsl_smmu: iommu-kgsl@1f00000 {
+		compatible = "qcom,kgsl-smmu-v2";
+		reg = <0x01f00000 0x10000>;
+		qcom,cb0-offset = <0x8000>;
+		qcom,cb-pagesize = <0x1000>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gfx3d_user: gfx3d_user {
+			compatible = "qcom,smmu-kgsl-cb";
+			iommus = <&gpu_iommu 0>;
+		};
+	};
 };

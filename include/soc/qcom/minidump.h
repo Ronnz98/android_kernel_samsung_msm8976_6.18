@@ -39,4 +39,36 @@ static inline struct md_region *md_get_region(char *name)
 	return NULL;
 }
 
+#include <linux/errno.h>
+#include <linux/notifier.h>
+
+#define MAX_OWNER_STRING	32
+
+struct va_md_entry {
+	unsigned long vaddr;
+	unsigned char owner[MAX_OWNER_STRING];
+	unsigned int size;
+	void (*cb)(void *dst, unsigned long size);
+};
+
+static inline bool qcom_va_md_enabled(void)
+{
+	return false;
+}
+
+static inline int qcom_va_md_register(const char *name, struct notifier_block *nb)
+{
+	return -ENODEV;
+}
+
+static inline int qcom_va_md_unregister(const char *name, struct notifier_block *nb)
+{
+	return -ENODEV;
+}
+
+static inline int qcom_va_md_add_region(struct va_md_entry *entry)
+{
+	return -ENODEV;
+}
+
 #endif /* __KGSL_COMPAT_MINIDUMP_H */
