@@ -110,6 +110,34 @@ struct debug_bus {
 struct iommu_domain;
 struct mdss_mdp_ctl;
 
+struct debug_log {
+	struct dentry *xlog;
+	u32 xlog_enable;
+	u32 panic_on_err;
+	u32 enable_reg_dump;
+};
+
+struct mdss_debug_data {
+	struct dentry *root;
+	struct dentry *perf;
+	struct dentry *bordercolor;
+	struct list_head base_list;
+	struct debug_log logd;
+};
+
+#define DEFINE_MDSS_DEBUGFS_SEQ_FOPS(__prefix)				\
+static int __prefix ## _open(struct inode *inode, struct file *file)	\
+{									\
+	return single_open(file, __prefix ## _show, inode->i_private);	\
+}									\
+static const struct file_operations __prefix ## _fops = {		\
+	.owner = THIS_MODULE,						\
+	.open = __prefix ## _open,					\
+	.release = single_release,					\
+	.read = seq_read,						\
+	.llseek = seq_lseek,						\
+};
+
 #if defined(CONFIG_FB_MSM_MDSS_XLOG_DEBUG) && defined(CONFIG_DEBUG_FS) && defined(CONFIG_FB_MSM_MDSS)
 
 #define MDSS_DEBUG_BASE_MAX 10
@@ -129,21 +157,6 @@ struct mdss_debug_base {
 	u32 *reg_dump; /* address for the mem dump if no ranges used */
 };
 
-struct debug_log {
-	struct dentry *xlog;
-	u32 xlog_enable;
-	u32 panic_on_err;
-	u32 enable_reg_dump;
-};
-
-struct mdss_debug_data {
-	struct dentry *root;
-	struct dentry *perf;
-	struct dentry *bordercolor;
-	struct list_head base_list;
-	struct debug_log logd;
-};
-
 struct dump_offset {
 	u32 start;
 	u32 end;
@@ -154,19 +167,6 @@ struct range_dump_node {
 	u32 *reg_dump; /* address for the mem dump */
 	char range_name[40]; /* name of this range */
 	struct dump_offset offset; /* range to dump */
-};
-
-#define DEFINE_MDSS_DEBUGFS_SEQ_FOPS(__prefix)				\
-static int __prefix ## _open(struct inode *inode, struct file *file)	\
-{									\
-	return single_open(file, __prefix ## _show, inode->i_private);	\
-}									\
-static const struct file_operations __prefix ## _fops = {		\
-	.owner = THIS_MODULE,						\
-	.open = __prefix ## _open,					\
-	.release = single_release,					\
-	.read = seq_read,						\
-	.llseek = seq_lseek,						\
 };
 
 int mdss_debugfs_init(struct mdss_data_type *mdata);
