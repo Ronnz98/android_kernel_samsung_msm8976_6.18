@@ -2063,6 +2063,15 @@ static int mdss_fb_alloc_fbmem(struct msm_fb_data_type *mfd)
 	}
 }
 
+static struct msm_fb_data_type *mdss_fb_mfd_list[FB_MAX];
+
+struct msm_fb_data_type *mdss_fb_get_mfd(int idx)
+{
+	if (idx < 0 || idx >= FB_MAX)
+		return NULL;
+	return mdss_fb_mfd_list[idx];
+}
+
 static int mdss_fb_register(struct msm_fb_data_type *mfd)
 {
 	int ret = -ENODEV;
@@ -2283,6 +2292,8 @@ static int mdss_fb_register(struct msm_fb_data_type *mfd)
 		mfd->op_enable = false;
 		return -EPERM;
 	}
+	if (mfd->index < FB_MAX)
+		mdss_fb_mfd_list[mfd->index] = mfd;
 
 	snprintf(panel_name, ARRAY_SIZE(panel_name), "mdss_panel_fb%d",
 		mfd->index);

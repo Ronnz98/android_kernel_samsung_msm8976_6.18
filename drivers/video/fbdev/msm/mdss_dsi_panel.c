@@ -24,7 +24,6 @@
 #if defined(CONFIG_FB_MSM_MDSS_SAMSUNG)
 #include "mdss_debug.h"
 #include "samsung/ss_dsi_panel_common.h"
-void __weak samsung_timing_engine_control(bool enable) { }
 DEFINE_MUTEX(STATUS_CHANGE);
 DEFINE_MUTEX(LP_STOP_MODE_LOCK); /* For Hall ic panel reset funtion */
 

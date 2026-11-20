@@ -41,8 +41,11 @@ Copyright (C) 2012, Samsung Electronics. All rights reserved.
 #include <linux/leds.h>
 #include <linux/err.h>
 #include <linux/lcd.h>
+#include <linux/backlight.h>
 #include <linux/syscalls.h>
 #include <linux/uaccess.h>
+#include "../mdss_fb.h"
+#include "../mdss_mdp.h"
 #include <linux/kernel.h>
 #include <linux/errno.h>
 #include <linux/mutex.h>
@@ -967,7 +970,7 @@ int mdss_init_panel_lpm_reg_offset(struct mdss_dsi_ctrl_pdata *ctrl,
 /* Other line panel support */
 #define MAX_READ_LINE_SIZE 256
 int read_line(char *src, char *buf, int *pos, int len);
-void read_panel_data_work_fn(struct delayed_work *work);
+void read_panel_data_work_fn(struct work_struct *work);
 
 #define BF_TYPE 0x4D42             /* "MB" */
 

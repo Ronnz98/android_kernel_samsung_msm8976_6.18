@@ -27,3 +27,4 @@ obj-$(CONFIG_FB_MSM_MDSS) += mdss_panel.o
 obj-$(CONFIG_FB_MSM_MDSS) += mdss_util.o
 obj-$(CONFIG_FB_MSM_MDSS) += mdss_sync.o
 obj-$(CONFIG_FB_MSM_MDSS) += mdss_fb.o
+obj-$(CONFIG_FB_MSM_MDSS_SAMSUNG) += samsung/

@@ -423,6 +423,7 @@ int mdss_fb_do_ioctl(struct fb_info *info, unsigned int cmd,
 int mdss_fb_compat_ioctl(struct fb_info *info, unsigned int cmd,
 			 unsigned long arg);
 void mdss_fb_report_panel_dead(struct msm_fb_data_type *mfd);
+struct msm_fb_data_type *mdss_fb_get_mfd(int idx);
 int mdss_mdp_pcc_config(struct mdp_pcc_cfg_data *config, u32 *copyback);
 void mdss_samsung_set_blank_mode(int node, int blank_mode);
 #endif /* MDSS_FB_H */
