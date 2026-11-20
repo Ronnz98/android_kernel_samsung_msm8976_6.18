@@ -50,7 +50,7 @@ BOARD_NAME=FPRPG21W000KU
 BOARD_KERNEL_CMDLINE="console=null androidboot.hardware=qcom androidboot.wificountrycode=00 msm_rtb.filter=0x237 ehci-hcd.park=3 androidboot.bootdevice=7824900.sdhci lpm_levels.sleep_disabled=1 earlyprintk"
 
 KERNEL_DEFCONFIG=gki_defconfig
-KERNEL_FRAGMENTS="gts210vewifi_gki.fragment gts210vewifi_kgsl.fragment gts210vewifi_vendor.fragment"
+KERNEL_FRAGMENTS="gts210vewifi_gki.fragment gts210vewifi_kgsl.fragment gts210vewifi_pmic.fragment gts210vewifi_power.fragment gts210vewifi_input.fragment gts210vewifi_display.fragment gts210vewifi_camera.fragment gts210vewifi_vendor.fragment"
 
 PRODUCT_OUT=$BUILD_KERNEL_OUT_DIR/product
 KERNEL_ZIMG=$BUILD_KERNEL_OUT_DIR/arch/arm64/boot/Image.gz

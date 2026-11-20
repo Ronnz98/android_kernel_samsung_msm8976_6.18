@@ -670,6 +670,13 @@ config PKVM_IOMMU_TEMPLATE
 
 		Say N here unless you know what you are doing.
 
+config SEC_SYSFS
+	bool "Samsung /sys/class/sec compatibility helper"
+	default n
+	help
+	  Provides /sys/class/sec (sec_class, sec_device_create, sec_device_destroy)
+	  needed by ported Samsung vendor drivers and legacy Android HALs.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

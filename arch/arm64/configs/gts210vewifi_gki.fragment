@@ -96,6 +96,7 @@ CONFIG_SND_SOC_RT5659=m
 CONFIG_SX9310=m
 CONFIG_YAMAHA_YAS530=m
 CONFIG_EXTCON_SM5502=m
+CONFIG_SEC_SYSFS=y
 
 # Bring-up: faster builds without LTO (kCFI does not need it).
 CONFIG_LTO_NONE=y
