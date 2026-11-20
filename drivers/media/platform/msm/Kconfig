@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config MSMB_CAMERA
+	bool "Qualcomm MSM camera_v2 and video capture 2.0 support"
+	depends on ARCH_QCOM && VIDEO_DEV && MEDIA_CONTROLLER && VIDEO_V4L2_SUBDEV_API
+	select VIDEOBUF2_CORE
+	select VIDEOBUF2_V4L2
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Say Y here to enable selecting the video adapters for
+	  Qualcomm msm camera and video encoding (camera_v2).
+
+if MSMB_CAMERA
+source "drivers/media/platform/msm/camera_v2/Kconfig"
+endif

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2
+ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2/msm_vb2
+ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2/camera
+ccflags-y += -I$(srctree)/drivers/media/platform/msm/camera_v2/smmu
+
+obj-$(CONFIG_MSMB_CAMERA) += msm.o
+obj-$(CONFIG_MSMB_CAMERA) += smmu/
+obj-$(CONFIG_MSMB_CAMERA) += camera/
+obj-$(CONFIG_MSMB_CAMERA) += msm_vb2/
+obj-$(CONFIG_MSMB_CAMERA) += msm_buf_mgr/

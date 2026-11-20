@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config MSM_CAMERA_SENSOR
+	bool "Qualcomm MSM camera sensor support"
+	depends on MSMB_CAMERA
+	help
+	  Enable support for Qualcomm MSM camera_v2 sensor framework.
+
+config MSM_CPP
+	bool "Qualcomm MSM Camera Post Processing Engine support"
+	depends on MSMB_CAMERA
+	select FW_LOADER
+	help
+	  Enable support for Qualcomm MSM Camera Post-Processing Engine (CPP).
+
+config MSM_CCI
+	bool "Qualcomm MSM Camera Control Interface support"
+	depends on MSMB_CAMERA
+	help
+	  Enable support for Qualcomm MSM Camera Control Interface (CCI) I2C master.
+
+config MSM_CSI20_HEADER
+	bool "Qualcomm MSM CSI 2.0 Header"
+	depends on MSMB_CAMERA
+
+config MSM_CSI22_HEADER
+	bool "Qualcomm MSM CSI 2.2 Header"
+	depends on MSMB_CAMERA
+
+config MSM_CSI30_HEADER
+	bool "Qualcomm MSM CSI 3.0 Header"
+	depends on MSMB_CAMERA
+
+config MSM_CSI31_HEADER
+	bool "Qualcomm MSM CSI 3.1 Header"
+	depends on MSMB_CAMERA
+
+config MSM_CSIPHY
+	bool "Qualcomm MSM Camera Serial Interface Physical receiver support"
+	depends on MSMB_CAMERA
+
+config MSM_CSID
+	bool "Qualcomm MSM Camera Serial Interface decoder support"
+	depends on MSMB_CAMERA
+
+config MSM_EEPROM
+	bool "Qualcomm MSM Camera ROM Interface for Calibration support"
+	depends on MSMB_CAMERA
+
+config MSM_ISPIF
+	bool "Qualcomm MSM Image Signal Processing interface support"
+	depends on MSMB_CAMERA
+
+config MSM_FLASH
+	bool "Qualcomm MSM Camera Flash support"
+	depends on MSMB_CAMERA
+
+config MSM_OIS
+	bool "Qualcomm MSM OIS support"
+	depends on MSMB_CAMERA
+
+config CAM_EXTERNAL
+	bool "External camera device support"
+	depends on MSMB_CAMERA
+
+config BU24219_OIS
+	bool "ROHM BU24219 OIS support"
+	depends on CAM_EXTERNAL
+
+config CAMERA_SYSFS_V2
+	bool "Samsung Camera Sysfs V2 support"
+	depends on MSMB_CAMERA
+
+config S5K6B2YX
+	bool "Samsung S5K6B2YX front sensor sysfs/metadata support"
+	depends on MSMB_CAMERA
+
+config HI256
+	bool "Hynix HI256 sensor config option"
+	depends on MSMB_CAMERA
+
+config MSM_FRONT_EEPROM
+	bool "Qualcomm MSM Front Camera EEPROM support"
+	depends on MSMB_CAMERA
+
+config GET_REAR_MODULE_ID
+	bool "Rear Camera Module ID from EEPROM"
+	depends on MSMB_CAMERA
+
+config MSM_CAMERA_DEBUG
+	bool "Qualcomm MSM camera debugging with printk"
+	depends on MSMB_CAMERA
