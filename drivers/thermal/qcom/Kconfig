@@ -21,6 +21,17 @@ config QCOM_SPMI_ADC_TM5
 	  Thermal client sets threshold temperature for both warm and cool and
 	  gets updated when a threshold is reached.
 
+config QCOM_SPMI_ADC_TM_GEN1
+	tristate "Qualcomm SPMI PMIC Gen1 VADC Thermal Monitor"
+	depends on OF && SPMI && IIO
+	select REGMAP_SPMI
+	select QCOM_VADC_COMMON
+	help
+	  This enables the thermal monitor driver for Qualcomm Gen1 SPMI PMIC
+	  VADC_TM peripherals (such as PM8950 and PM8916 at 0x3400). It
+	  registers thermal zones backed by VADC IIO channels and programs
+	  hardware high/low voltage threshold interrupts.
+
 config QCOM_SPMI_TEMP_ALARM
 	tristate "Qualcomm SPMI PMIC Temperature Alarm"
 	depends on OF && SPMI && IIO
