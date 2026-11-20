@@ -351,6 +351,7 @@ struct media_entity {
 	const char *name;
 	enum media_entity_type obj_type;
 	u32 function;
+	u32 group_id;
 	unsigned long flags;
 
 	u16 num_pads;
