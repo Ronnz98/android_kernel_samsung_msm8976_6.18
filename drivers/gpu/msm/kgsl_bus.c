@@ -185,11 +185,22 @@ done:
 
 	pwr->icc_path = of_icc_get(&pdev->dev, "gpu_icc_path");
 	if (IS_ERR(pwr->icc_path) && !gmu_core_scales_bandwidth(device)) {
-		WARN(1, "The CPU has no way to set the GPU bus levels\n");
+		int ret = PTR_ERR(pwr->icc_path);
+
+		if (ret == -ENODEV || ret == -ENOENT) {
+			dev_warn(device->dev,
+				"No gpu_icc_path in DT, GPU bus bandwidth is not scaled\n");
+			pwr->icc_path = NULL;
+			return 0;
+		}
+
+		if (ret != -EPROBE_DEFER)
+			WARN(1, "The CPU has no way to set the GPU bus levels\n");
 
 		kfree(pwr->ddr_table);
 		pwr->ddr_table = NULL;
-		return PTR_ERR(pwr->icc_path);
+		pwr->icc_path = NULL;
+		return ret;
 	}
 
 	return 0;
