@@ -16,6 +16,7 @@
 #include <linux/time_types.h>
 #include <media/v4l2-subdev.h>
 #include <media/msmb_camera.h>
+#include "cam_compat.h"
 
 /* NOTE: this header file should ONLY be included by subdev drivers */
 

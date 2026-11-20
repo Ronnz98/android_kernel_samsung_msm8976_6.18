@@ -19,8 +19,33 @@
 #include <linux/of_platform.h>
 #include <linux/of_device.h>
 #include <linux/of.h>
+#include <linux/of_gpio.h>
+#include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/pinctrl/consumer.h>
+
+struct gpio {
+	unsigned gpio;
+	unsigned long flags;
+	const char *label;
+};
+#define msm_cam_gpio gpio
+
+static inline int of_gpio_count(const struct device_node *np)
+{
+	return of_count_phandle_with_args(np, "gpios", "#gpio-cells");
+}
+
+static inline int of_get_gpio(const struct device_node *np, int index)
+{
+	return of_get_named_gpio(np, "gpios", index);
+}
+
+static inline void gpio_free_array(const struct gpio *array, size_t num)
+{
+	while (num--)
+		gpio_free((array++)->gpio);
+}
 
 #define MAX_SPECIAL_SUPPORT_SIZE 10
 
@@ -77,11 +102,7 @@ struct v4l2_subdev_info {
 	uint16_t order;
 };
 
-struct msm_cam_gpio {
-	struct gpio_desc *desc;
-	unsigned long flags;
-	const char *label;
-};
+/* struct msm_cam_gpio is aliased to struct gpio above */
 
 struct msm_camera_gpio_num_info {
 	uint16_t gpio_num[SENSOR_GPIO_MAX];

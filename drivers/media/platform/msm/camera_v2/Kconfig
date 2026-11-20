@@ -30,6 +30,7 @@ config MSM_CSI22_HEADER
 config MSM_CSI30_HEADER
 	bool "Qualcomm MSM CSI 3.0 Header"
 	depends on MSMB_CAMERA
+	default y
 
 config MSM_CSI31_HEADER
 	bool "Qualcomm MSM CSI 3.1 Header"
@@ -47,9 +48,23 @@ config MSM_EEPROM
 	bool "Qualcomm MSM Camera ROM Interface for Calibration support"
 	depends on MSMB_CAMERA
 
+config MSM_ACTUATOR
+	bool "Qualcomm MSM Camera Actuator support"
+	depends on MSMB_CAMERA
+	default y
+
 config MSM_ISPIF
 	bool "Qualcomm MSM Image Signal Processing interface support"
 	depends on MSMB_CAMERA
+
+config MSM_ISPIF_V1
+	bool "Qualcomm MSM Image Signal Processing interface V1 support"
+	depends on MSMB_CAMERA
+
+config MSMB_ISP
+	bool "Qualcomm MSM Image Signal Processing (VFE) support"
+	depends on MSMB_CAMERA
+	default y
 
 config MSM_FLASH
 	bool "Qualcomm MSM Camera Flash support"
@@ -62,14 +77,17 @@ config MSM_OIS
 config CAM_EXTERNAL
 	bool "External camera device support"
 	depends on MSMB_CAMERA
+	default y if BU24219_OIS
 
 config BU24219_OIS
 	bool "ROHM BU24219 OIS support"
-	depends on CAM_EXTERNAL
+	depends on MSMB_CAMERA
+	select CAM_EXTERNAL
 
 config CAMERA_SYSFS_V2
 	bool "Samsung Camera Sysfs V2 support"
 	depends on MSMB_CAMERA
+	default y
 
 config S5K6B2YX
 	bool "Samsung S5K6B2YX front sensor sysfs/metadata support"

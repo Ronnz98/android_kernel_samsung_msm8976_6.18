@@ -12,6 +12,38 @@
 #include <linux/interconnect.h>
 #include <linux/pm_qos.h>
 #include <linux/pm_wakeup.h>
+#include <linux/completion.h>
+#include <linux/string.h>
+#include <media/media-entity.h>
+#include <uapi/linux/media-bus-format.h>
+
+#ifndef INIT_COMPLETION
+#define INIT_COMPLETION(x) reinit_completion(&(x))
+#endif
+
+#ifndef strlcpy
+#define strlcpy(dst, src, size) strscpy(dst, src, size)
+#endif
+
+#ifndef V4L2_MBUS_FMT_SBGGR10_1X10
+#define V4L2_MBUS_FMT_SBGGR10_1X10 MEDIA_BUS_FMT_SBGGR10_1X10
+#endif
+
+#ifndef MEDIA_ENT_T_V4L2_SUBDEV
+#define MEDIA_ENT_T_V4L2_SUBDEV MEDIA_ENT_F_V4L2_SUBDEV_UNKNOWN
+#endif
+#ifndef MEDIA_ENT_T_DEVNODE_V4L
+#define MEDIA_ENT_T_DEVNODE_V4L MEDIA_ENT_F_IO_V4L
+#endif
+
+#define regulator_set_optimum_mode(reg, load) regulator_set_load(reg, load)
+
+static inline int media_entity_init(struct media_entity *entity,
+				    u16 num_pads, struct media_pad *pads,
+				    u16 extra_links)
+{
+	return media_entity_pads_init(entity, num_pads, pads);
+}
 
 static inline void cam_get_realtime_tv(struct __kernel_old_timeval *tv)
 {
