@@ -972,6 +972,21 @@ config INPUT_SC27XX_VIBRA
 	  To compile this driver as a module, choose M here. The module will
 	  be called sc27xx_vibra.
 
+config INPUT_SAMSUNG_VIB
+	tristate "Samsung GP-clock PWM vibrator (ISA1000) support"
+	depends on OF
+	select INPUT_FF_MEMLESS
+	select NEW_LEDS
+	select LEDS_CLASS
+	help
+	  Say Y here to enable support for the Samsung GP-clock M/N/D PWM
+	  haptic vibrator driver (used with ISA1000 on Galaxy Tab S2).
+	  Provides /sys/class/timed_output/vibrator/{enable,intensity},
+	  /sys/class/leds/vibrator, and an FF_RUMBLE input device.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called samsung_vib.
+
 config INPUT_RT5120_PWRKEY
 	tristate "RT5120 PMIC power key support"
 	depends on MFD_RT5120 || COMPILE_TEST
