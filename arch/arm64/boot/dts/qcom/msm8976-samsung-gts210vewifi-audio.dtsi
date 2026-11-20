@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Audio subsystem (LPASS/QDSP6, Realtek RT5659 codec, MI2S pinctrl,
+ * 24 MHz camss_gp1 MCLK, and Samsung sec_jack) for SM-T813 (gts210vewifi).
+ */
+
+#include <dt-bindings/iio/qcom,spmi-vadc.h>
+#include <dt-bindings/input/linux-event-codes.h>
+
+/ {
+	sound: sound {
+		compatible = "qcom,msm8916-qdsp6-sndcard";
+		model = "gts210vewifi-rt5659";
+
+		pinctrl-0 = <&quat_mi2s_default &quin_mi2s_default>;
+		pinctrl-1 = <&quat_mi2s_sleep &quin_mi2s_sleep>;
+		pinctrl-names = "default", "sleep";
+
+		audio-routing =
+			"Headphone Jack", "HPOL",
+			"Headphone Jack", "HPOR",
+			"Speaker", "SPOL",
+			"Speaker", "SPOR",
+			"Earpiece", "MONOOUT",
+			"IN1P", "Headset Mic",
+			"IN1N", "Headset Mic",
+			"IN2P", "MICBIAS3",
+			"IN2P", "Sub Mic",
+			"IN2N", "Sub Mic",
+			"IN3P", "MICBIAS2",
+			"IN3P", "Main Mic",
+			"IN3N", "Main Mic";
+
+		status = "okay";
+
+		frontend0-dai-link {
+			link-name = "MultiMedia1";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+			};
+		};
+
+		frontend1-dai-link {
+			link-name = "MultiMedia2";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+			};
+		};
+
+		frontend2-dai-link {
+			link-name = "MultiMedia3";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+			};
+		};
+
+		frontend3-dai-link {
+			link-name = "MultiMedia4";
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA4>;
+			};
+		};
+
+		quat-mi2s-playback-dai-link {
+			link-name = "Quaternary MI2S Playback";
+
+			cpu {
+				sound-dai = <&q6afedai QUATERNARY_MI2S_RX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&rt5659 0>;
+			};
+		};
+
+		quat-mi2s-capture-dai-link {
+			link-name = "Quaternary MI2S Capture";
+
+			cpu {
+				sound-dai = <&q6afedai QUATERNARY_MI2S_TX>;
+			};
+
+			platform {
+				sound-dai = <&q6routing>;
+			};
+
+			codec {
+				sound-dai = <&rt5659 0>;
+			};
+		};
+	};
+
+	earjack: earjack {
+		compatible = "samsung,sec-jack";
+
+		detect-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
+		key-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+
+		io-channels = <&pm8950_vadc VADC_P_MUX2_1_1>;
+		io-channel-names = "mic_adc";
+
+		samsung,det-dbtime-ms = <100>;
+		samsung,key-dbtime-ms = <30>;
+
+		/* <adc_high_mv delay_ms jack_type(1=4pole, 2=3pole)> */
+		samsung,det-zones = <888  10 2>,
+				    <1900 10 1>,
+				    <9999 10 1>;
+
+		/* <keycode adc_low_mv adc_high_mv> from stock r04 DTS */
+		samsung,but-zones = <KEY_MEDIA        0   193>,
+				    <KEY_VOICECOMMAND 194 250>,
+				    <KEY_VOLUMEUP     251 377>,
+				    <KEY_VOLUMEDOWN   378 700>;
+
+		pinctrl-0 = <&earjack_det_default &earjack_key_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&lpass {
+	status = "okay";
+};
+
+&rt5659 {
+	#sound-dai-cells = <1>;
+
+	clocks = <&gcc GCC_CAMSS_GP1_CLK>;
+	clock-names = "mclk";
+	assigned-clocks = <&gcc GCC_CAMSS_GP1_CLK>;
+	assigned-clock-rates = <24000000>;
+
+	avdd-supply = <&pm8950_l5>;
+	dbvdd-supply = <&pm8950_l5>;
+	ldo1-in-supply = <&pm8950_l9>;
+
+	pinctrl-0 = <&codec_irq_default &codec_reset_default &codec_mclk_default>;
+	pinctrl-names = "default";
+};
+
+&tlmm {
+	codec_mclk_default: codec-mclk-default-state {
+		pins = "gpio32";
+		function = "camss_gp1";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	quat_mi2s_default: quat-mi2s-default-state {
+		pins = "gpio102", "gpio105", "gpio134", "gpio135";
+		function = "sec_mi2s";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	quat_mi2s_sleep: quat-mi2s-sleep-state {
+		pins = "gpio102", "gpio105", "gpio134", "gpio135";
+		function = "sec_mi2s";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	quin_mi2s_default: quin-mi2s-default-state {
+		pins = "gpio123", "gpio124", "gpio125", "gpio127";
+		function = "pri_mi2s";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	quin_mi2s_sleep: quin-mi2s-sleep-state {
+		pins = "gpio123", "gpio124", "gpio125", "gpio127";
+		function = "pri_mi2s";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	earjack_det_default: earjack-det-default-state {
+		pins = "gpio119";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	earjack_key_default: earjack-key-default-state {
+		pins = "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};

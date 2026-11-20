@@ -693,5 +693,12 @@ source "drivers/misc/pvpanic/Kconfig"
 source "drivers/misc/mchp_pci1xxxx/Kconfig"
 source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
+config SEC_JACK
+	tristate "Samsung headset jack detection (sec_jack)"
+	depends on GPIOLIB && INPUT && EXTCON
+	help
+	  Support for Samsung GPIO + VADC headset jack and inline button
+	  detection (/sys/class/audio/earjack).
+
 source "drivers/misc/rp1/Kconfig"
 endmenu

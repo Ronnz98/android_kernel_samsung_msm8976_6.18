@@ -57,13 +57,12 @@
 			     <7449600>;
 
 	/*
-	 * Enable once msm8976.dtsi has the interconnect providers; the
-	 * provider/port names are those of drivers/interconnect/qcom/msm8976.c
-	 * (MAS_OXILI on snoc-mm -> SLV_EBI on bimc):
-	 *
-	 * interconnects = <&snoc_mm MAS_OXILI &bimc SLV_EBI>;
-	 * interconnect-names = "gpu_icc_path";
+	 * Interconnect path from GPU on snoc-mm to DDR on bimc
+	 * (drivers/interconnect/qcom/msm8976.c -> kgsl_bus.c).
 	 */
+	interconnects = <&snoc_mm MAS_OXILI RPM_ALWAYS_TAG
+			 &bimc SLV_EBI RPM_ALWAYS_TAG>;
+	interconnect-names = "gpu_icc_path";
 
 	status = "okay";
 

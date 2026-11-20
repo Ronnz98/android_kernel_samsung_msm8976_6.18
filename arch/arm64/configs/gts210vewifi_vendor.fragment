@@ -87,17 +87,17 @@ CONFIG_QRTR_SMD=m
 CONFIG_SND_SOC_QCOM=m
 CONFIG_SND_SOC_QDSP6=m
 CONFIG_SND_SOC_APQ8016_SBC=m
+CONFIG_SEC_JACK=y
 
 # ----------------------------------------------------------------------
-# P2: Optional / requires small driver table additions in 6.18 before use
+# P2: Modem/GNSS PIL & Mainline Venus V4L2 codec (msm8976 table entries added)
 # ----------------------------------------------------------------------
 
-# Modem/GNSS PIL (needs qcom,msm8976-mss-pil entry in qcom_q6v5_mss.c)
-# CONFIG_QCOM_Q6V5_MSS=m
+# Modem/GNSS PIL ("qcom,msm8976-mss-pil" in qcom_q6v5_mss.c)
+CONFIG_QCOM_Q6V5_MSS=m
 
-# Mainline Venus V4L2 codec (needs qcom,msm8976-venus entry in venus/core.c
-# and V4L2 C2 userspace; incompatible with legacy msm_vidc OMX blobs)
-# CONFIG_VIDEO_QCOM_VENUS=m
+# Mainline Venus V4L2 codec ("qcom,msm8976-venus" in venus/core.c)
+CONFIG_VIDEO_QCOM_VENUS=m
 
 # Silence GKI_HIDDEN_DRM_CONFIGS -> DRM_MIPI_DSI unmet-dep warning with DRM disabled
 # CONFIG_GKI_HIDDEN_DRM_CONFIGS is not set

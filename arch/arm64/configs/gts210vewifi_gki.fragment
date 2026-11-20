@@ -107,6 +107,6 @@ CONFIG_LTO_NONE=y
 # Appended to the bootloader's arguments (CMDLINE_EXTEND). GKI's defaults
 # without kvm-arm.mode=protected, plus what the port needs: the bootloader's
 # display clocks and power domains stay on for the splash framebuffer.
-# maxcpus=1 and permissive SELinux are for the first boot test.
+# All 8 CPUs and PSI (pressure stall info for lmkd) are enabled.
 
-CONFIG_CMDLINE="console=ttynull stack_depot_disable=on cgroup_disable=pressure kasan.stacktrace=off bootconfig clk_ignore_unused pd_ignore_unused maxcpus=1 loglevel=8 printk.devkmsg=on androidboot.selinux=permissive"
+CONFIG_CMDLINE="console=ttynull stack_depot_disable=on kasan.stacktrace=off bootconfig clk_ignore_unused pd_ignore_unused loglevel=8 printk.devkmsg=on androidboot.selinux=permissive"

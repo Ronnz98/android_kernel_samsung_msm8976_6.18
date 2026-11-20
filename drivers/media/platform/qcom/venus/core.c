@@ -748,6 +748,34 @@ static const struct venus_resources msm8916_res = {
 	.enc_nodename = "video-encoder",
 };
 
+static const struct freq_tbl msm8976_freq_table[] = {
+	{ 979200, 466000000 },	/* 3840x2176 @ 30 */
+	{ 734400, 400000000 },	/* 1920x1088 @ 90 */
+	{ 489600, 228570000 },	/* 1920x1088 @ 60 */
+	{ 244800, 133333333 },	/* 1920x1088 @ 30 */
+	{ 108000,  80000000 },	/* 1280x720 @ 30 */
+};
+
+static const struct venus_resources msm8976_res = {
+	.freq_tbl = msm8976_freq_table,
+	.freq_tbl_size = ARRAY_SIZE(msm8976_freq_table),
+	.reg_tbl = msm8916_reg_preset,
+	.reg_tbl_size = ARRAY_SIZE(msm8916_reg_preset),
+	.clks = { "core", "iface", "bus", },
+	.clks_num = 3,
+	.vcodec0_clks = { "core" },
+	.vcodec_clks_num = 1,
+	.max_load = 979200, /* 3840x2176 @ 30 fps */
+	.hfi_version = HFI_VERSION_1XX,
+	.vmem_id = VIDC_RESOURCE_NONE,
+	.vmem_size = 0,
+	.vmem_addr = 0,
+	.dma_mask = 0xddc00000 - 1,
+	.fwname = "qcom/venus-1.8/venus.mbn",
+	.dec_nodename = "video-decoder",
+	.enc_nodename = "video-encoder",
+};
+
 static const struct freq_tbl msm8996_freq_table[] = {
 	{ 1944000, 520000000 },	/* 4k UHD @ 60 (decode only) */
 	{  972000, 520000000 },	/* 4k UHD @ 30 */
@@ -1181,6 +1209,7 @@ static const struct venus_resources qcm2290_res = {
 
 static const struct of_device_id venus_dt_match[] = {
 	{ .compatible = "qcom,msm8916-venus", .data = &msm8916_res, },
+	{ .compatible = "qcom,msm8976-venus", .data = &msm8976_res, },
 	{ .compatible = "qcom,msm8996-venus", .data = &msm8996_res, },
 	{ .compatible = "qcom,msm8998-venus", .data = &msm8998_res, },
 	{ .compatible = "qcom,qcm2290-venus", .data = &qcm2290_res, },

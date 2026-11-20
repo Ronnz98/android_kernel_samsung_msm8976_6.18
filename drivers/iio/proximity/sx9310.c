@@ -896,7 +896,8 @@ static int sx9310_check_whoami(struct device *dev,
 	if (ddata->whoami != whoami)
 		return -ENODEV;
 
-	indio_dev->name = ddata->name;
+	if (device_property_read_string(dev, "samsung,iio-name", &indio_dev->name))
+		indio_dev->name = ddata->name;
 
 	return 0;
 }

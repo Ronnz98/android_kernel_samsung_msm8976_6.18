@@ -39,6 +39,7 @@
 		mmc1 = &sdhc_2; /* SDC2 SD card slot */
 		mmc2 = &sdhc_3; /* SDC3 QCA6174 SDIO */
 		serial0 = &blsp1_uart2;
+		serial1 = &blsp1_uart1;
 	};
 
 	chosen {
@@ -163,7 +164,7 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		codec@1b {
+		rt5659: codec@1b {
 			compatible = "realtek,rt5659";
 			reg = <0x1b>;
 
@@ -195,6 +196,7 @@
 		proximity@28 {
 			compatible = "semtech,sx9310";
 			reg = <0x28>;
+			samsung,iio-name = "sx9310_grip_wifi";
 
 			interrupts-extended = <&tlmm 107 IRQ_TYPE_LEVEL_LOW>;
 			#io-channel-cells = <1>;
@@ -298,6 +300,21 @@
 			no-map;
 		};
 
+		mba_mem: mba@8e600000 {
+			reg = <0x0 0x8e600000 0x0 0x100000>;
+			no-map;
+		};
+
+		/* Persistent panic/console/pmsg store in the gap before LK */
+		ramoops@8ea00000 {
+			compatible = "ramoops";
+			reg = <0x0 0x8ea00000 0x0 0x100000>;
+			record-size = <0x40000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x20000>;
+			pmsg-size = <0x40000>;
+		};
+
 		lk_mem: lk@8f600000 {
 			reg = <0x0 0x8f600000 0x0 0x300000>;
 			no-map;
@@ -326,6 +343,23 @@
 	};
 };
 
+&blsp1_uart1 {
+	pinctrl-0 = <&blsp1_uart1_default>;
+	pinctrl-names = "default";
+
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,qca6174-bt";
+
+		enable-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+		vddio-supply = <&pm8950_l5>;
+
+		pinctrl-0 = <&bt_en_default>;
+		pinctrl-names = "default";
+	};
+};
+
 &blsp1_uart2 {
 	pinctrl-0 = <&blsp1_uart2_default>;
 	pinctrl-names = "default";
@@ -351,6 +385,7 @@
 	magnetometer@2e {
 		compatible = "yamaha,yas537";
 		reg = <0x2e>;
+		samsung,iio-name = "yas_magnetometer";
 	};
 };
 
@@ -613,8 +648,20 @@
 };
 
 &tlmm {
-	/* gpio0-3 are the SPI lines of the secure element, owned by TZ */
-	gpio-reserved-ranges = <0 4>;
+	/* gpio0-3 are blsp1_uart1 for QCA6174 BT on SM-T813 (no TZ SPI SE). */
+	blsp1_uart1_default: blsp1-uart1-default-state {
+		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+		function = "blsp_uart1";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	bt_en_default: bt-en-default-state {
+		pins = "gpio20";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
 
 	blsp1_uart2_default: blsp1-uart2-default-state {
 		pins = "gpio4", "gpio5";
@@ -790,6 +837,21 @@
 	reg = <0x0 0x8c200000 0x0 0x1f00000>;
 };
 
+&mpss_mba {
+	memory-region = <&mba_mem>;
+};
+
+&mpss {
+	mss-supply = <&pm8950_s1>;
+	pll-supply = <&pm8950_l7>;
+
+	status = "okay";
+};
+
+&venus {
+	status = "okay";
+};
+
 &wcnss {
 	/delete-property/ memory-region;
 	status = "disabled";
@@ -804,3 +866,4 @@
 #include "msm8976-samsung-gts210vewifi-input.dtsi"
 #include "msm8976-samsung-gts210vewifi-display.dtsi"
 #include "msm8976-samsung-gts210vewifi-camera.dtsi"
+#include "msm8976-samsung-gts210vewifi-audio.dtsi"
