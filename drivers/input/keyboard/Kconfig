@@ -792,4 +792,17 @@ config KEYBOARD_CYPRESS_SF
 	  To compile this driver as a module, choose M here: the
 	  module will be called cypress-sf.
 
+config KEYBOARD_TC350K
+	tristate "Coreriver TC350K capacitive touchkey support"
+	depends on I2C
+	select NEW_LEDS
+	select LEDS_CLASS
+	help
+	  Say Y here to enable support for the Coreriver TC350K/TC300K
+	  capacitive touchkey controller (BACK and APP_SWITCH/RECENT keys
+	  with integrated key backlight LED).
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called tc350k.
+
 endif
