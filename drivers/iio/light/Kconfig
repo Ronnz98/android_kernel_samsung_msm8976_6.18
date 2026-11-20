@@ -223,6 +223,21 @@ config CM36651
 	  To compile this driver as a module, choose M here:
 	  the module will be called cm36651.
 
+config SENSORS_CS5032_IIO
+	tristate "Lite-On CS5032 RGB ambient light sensor"
+	depends on I2C
+	select IIO_BUFFER
+	select IIO_KFIFO_BUF
+	select IIO_TRIGGER
+	select IIO_TRIGGERED_BUFFER
+	help
+	  Say Y here to enable support for the Lite-On CS5032 I2C RGB and
+	  clear-channel ambient light sensor with IIO triggered buffer and
+	  Samsung sensors_core sysfs compatibility.
+
+	  To compile this driver as a module, choose M here:
+	  the module will be called cs5032.
+
 config IIO_CROS_EC_LIGHT_PROX
 	tristate "ChromeOS EC Light and Proximity Sensors"
 	depends on IIO_CROS_EC_SENSORS_CORE
