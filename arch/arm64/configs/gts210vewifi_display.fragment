@@ -1,0 +1,26 @@
+# Downstream fbdev MDSS display stack + Samsung ANA38401 AMS968HH01 QXGA
+# dual-DSI command-mode panel for SM-T813 (gts210vewifi, MSM8976).
+# Merge on top of gki_defconfig + gts210vewifi_gki.fragment + gts210vewifi_kgsl.fragment.
+
+# Framebuffer core (disable simplefb so mdss_fb claims /dev/graphics/fb0)
+CONFIG_FB=y
+CONFIG_FB_DEVICE=y
+# CONFIG_FB_SIMPLE is not set
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_LCD_CLASS_DEVICE=y
+
+# Avoid GKI hidden DRM selects (DRM_MIPI_DSI) when DRM is disabled
+# CONFIG_GKI_HACKS_TO_FIX is not set
+# CONFIG_GKI_HIDDEN_DRM_CONFIGS is not set
+
+# Qualcomm MDSS fbdev + 28nm HPM DSI PLL
+CONFIG_FB_MSM=y
+CONFIG_FB_MSM_MDSS=y
+CONFIG_MSM_MDSS_PLL=y
+CONFIG_FB_MSM_MDSS_WRITEBACK=y
+# CONFIG_FB_MSM_MDSS_XLOG_DEBUG is not set
+
+# Samsung ss_dsi framework + ANA38401 AMS968HH01 QXGA AMOLED panel
+CONFIG_FB_MSM_MDSS_SAMSUNG=y
+CONFIG_FB_MSM_MDSS_SAMSUNG_BROADCAST=y
+CONFIG_PANEL_ANA38401_AMS968HH01_QXGA=y

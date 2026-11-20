@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Qualcomm MSM MDSS fbdev display subsystem (ported from 3.10 for MSM8976)
+#
+
+config FB_MSM
+	bool "MSM Framebuffer support"
+	depends on FB && (ARCH_QCOM || COMPILE_TEST)
+	select FB_CFB_FILLRECT
+	select FB_CFB_COPYAREA
+	select FB_CFB_IMAGEBLIT
+	help
+	  Support for Qualcomm MSM framebuffer subsystem.
+
+config FB_MSM_MDSS_COMMON
+	bool
+
+config FB_MSM_MDSS
+	bool "MDSS (Mobile Display SubSystem) support"
+	depends on FB_MSM
+	select FB_MSM_MDSS_COMMON
+	select SYNC_FILE
+	select DMA_SHARED_BUFFER
+	help
+	  Support for Qualcomm MDSS (MDP5 + DSI) fbdev display subsystem.
+
+config MSM_MDSS_PLL
+	bool "Qualcomm MDSS 28nm DSI PLL clock driver"
+	depends on COMMON_CLK && (ARCH_QCOM || COMPILE_TEST)
+	help
+	  Common Clock Framework driver for Qualcomm 28nm HPM DSI PLL
+	  found on MSM8976, supplying byte and pixel PLL clocks to GCC.
+
+config FB_MSM_MDSS_WRITEBACK
+	bool "MDSS Writeback Panel"
+	depends on FB_MSM_MDSS
+	help
+	  Support for MDSS writeback (WiFi Display / virtual display) panel.
+
+config FB_MSM_MDSS_XLOG_DEBUG
+	bool "MDSS XLOG debug tracing"
+	depends on FB_MSM_MDSS && DEBUG_FS
+	help
+	  Enable MDSS XLOG ring-buffer debug logging.
+
+config FB_MSM_MDSS_SAMSUNG
+	bool "Samsung MDSS DSI panel framework"
+	depends on FB_MSM_MDSS
+	select LCD_CLASS_DEVICE
+	select BACKLIGHT_CLASS_DEVICE
+	help
+	  Enable Samsung ss_dsi panel framework (smart dimming, mDNIe,
+	  and Samsung /sys/class/lcd/panel sysfs attributes).
+
+config FB_MSM_MDSS_SAMSUNG_BROADCAST
+	bool "Samsung MDSS DSI broadcast command support"
+	depends on FB_MSM_MDSS_SAMSUNG
+	default y
+	help
+	  Enable dual-DSI broadcast mode in the Samsung panel framework.
+
+config PANEL_ANA38401_AMS968HH01_QXGA
+	bool "Samsung ANA38401 AMS968HH01 9.7-inch QXGA OCTA dual-DSI panel"
+	depends on FB_MSM_MDSS_SAMSUNG
+	help
+	  Support for the Samsung Galaxy Tab S2 9.7 (SM-T813, gts210vewifi)
+	  2048x1536 dual-DSI command-mode AMOLED panel (ANA38401 / AMS968HH01).
