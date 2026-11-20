@@ -1045,7 +1045,7 @@ const char *adreno_get_gpu_model(struct kgsl_device *device)
 	of_node_put(node);
 
 	if (!ret)
-		strlcpy(gpu_model, model, sizeof(gpu_model));
+		strscpy(gpu_model, model, sizeof(gpu_model));
 	else
 		scnprintf(gpu_model, sizeof(gpu_model), "Adreno%d%d%dv%d",
 			ADRENO_CHIPID_CORE(ADRENO_DEVICE(device)->chipid),
@@ -2101,7 +2101,7 @@ static int adreno_prop_gpu_model(struct kgsl_device *device,
 {
 	struct kgsl_gpu_model model = {0};
 
-	strlcpy(model.gpu_model, adreno_get_gpu_model(device),
+	strscpy(model.gpu_model, adreno_get_gpu_model(device),
 			sizeof(model.gpu_model));
 
 	return copy_prop(param, &model, sizeof(model));
@@ -3502,11 +3502,9 @@ static int adreno_probe(struct platform_device *pdev)
 			&adreno_ops, match);
 }
 
-static int adreno_remove(struct platform_device *pdev)
+static void adreno_remove(struct platform_device *pdev)
 {
 	component_master_del(&pdev->dev, &adreno_ops);
-
-	return 0;
 }
 
 #if IS_ENABLED(CONFIG_QCOM_KGSL_HIBERNATION)

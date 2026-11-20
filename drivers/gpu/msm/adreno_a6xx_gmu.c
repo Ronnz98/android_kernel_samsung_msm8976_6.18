@@ -5,6 +5,7 @@
  */
 
 #include <dt-bindings/regulator/qcom,rpmh-regulator-levels.h>
+#include <linux/vmalloc.h>
 #include <linux/clk.h>
 #include <linux/component.h>
 #include <linux/delay.h>
@@ -2791,21 +2792,13 @@ static int a6xx_gmu_iommu_fault_handler(struct iommu_domain *domain,
 static int a6xx_gmu_iommu_init(struct a6xx_gmu_device *gmu)
 {
 	int ret;
-	int no_stall = 1;
 
-	gmu->domain = iommu_domain_alloc(&platform_bus_type);
-	if (gmu->domain == NULL) {
+	gmu->domain = iommu_paging_domain_alloc(&gmu->pdev->dev);
+	if (IS_ERR(gmu->domain)) {
 		dev_err(&gmu->pdev->dev, "Unable to allocate GMU IOMMU domain\n");
+		gmu->domain = NULL;
 		return -ENODEV;
 	}
-
-	/*
-	 * Disable stall on fault for the GMU context bank.
-	 * This sets SCTLR.CFCFG = 0.
-	 * Also note that, the smmu driver sets SCTLR.HUPCF = 0 by default.
-	 */
-	iommu_domain_set_attr(gmu->domain,
-		DOMAIN_ATTR_FAULT_MODEL_NO_STALL, &no_stall);
 
 	ret = iommu_attach_device(gmu->domain, &gmu->pdev->dev);
 	if (!ret) {
@@ -3345,7 +3338,7 @@ no_gx_power:
 
 	clear_bit(GMU_PRIV_GPU_STARTED, &gmu->flags);
 
-	del_timer_sync(&device->idle_timer);
+	timer_delete_sync(&device->idle_timer);
 
 	kgsl_pwrscale_sleep(device);
 
@@ -3739,10 +3732,9 @@ static int a6xx_gmu_probe_dev(struct platform_device *pdev)
 	return component_add(&pdev->dev, &a6xx_gmu_component_ops);
 }
 
-static int a6xx_gmu_remove_dev(struct platform_device *pdev)
+static void a6xx_gmu_remove_dev(struct platform_device *pdev)
 {
 	component_del(&pdev->dev, &a6xx_gmu_component_ops);
-	return 0;
 }
 
 static const struct of_device_id a6xx_gmu_match_table[] = {

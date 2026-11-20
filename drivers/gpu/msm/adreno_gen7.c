@@ -4,6 +4,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <soc/qcom/of_common.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/of_fdt.h>
@@ -1410,7 +1411,7 @@ u64 gen7_read_alwayson(struct adreno_device *adreno_dev)
 static void gen7_remove(struct adreno_device *adreno_dev)
 {
 	if (adreno_is_preemption_enabled(adreno_dev))
-		del_timer(&adreno_dev->preempt.timer);
+		timer_delete(&adreno_dev->preempt.timer);
 }
 
 static void gen7_read_bus_stats(struct kgsl_device *device,

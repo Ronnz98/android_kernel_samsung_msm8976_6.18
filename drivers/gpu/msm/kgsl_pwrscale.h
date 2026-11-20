@@ -13,6 +13,10 @@
 /* devfreq governor call window in usec */
 #define KGSL_GOVERNOR_CALL_INTERVAL 10000
 
+#ifndef DEVFREQ_NAME_LEN
+#define DEVFREQ_NAME_LEN 16
+#endif
+
 struct kgsl_power_stats {
 	u64 busy_time;
 	u64 ram_time;
