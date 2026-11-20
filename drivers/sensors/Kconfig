@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+menuconfig SENSORS_CORE
+	bool "Samsung sensors_core sysfs compatibility helper"
+	depends on INPUT
+	help
+	  Provides /sys/class/sensors and /sys/class/sensor_event/symlink
+	  compatibility interfaces along with the meta_event flush input
+	  device expected by Samsung userspace sensor HALs.
