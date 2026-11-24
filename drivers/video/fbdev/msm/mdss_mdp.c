@@ -1375,7 +1375,6 @@ int mdss_panel_get_intf_status(u32 disp_num, u32 intf_type)
 
 static int mdss_mdp_probe(struct platform_device *pdev)
 {
-	struct resource *res;
 	int rc;
 	struct mdss_data_type *mdata;
 	bool display_on;
@@ -1444,20 +1443,23 @@ static int mdss_mdp_probe(struct platform_device *pdev)
 		pr_debug("MDSS VBIF NRT HW Base addr=%pK len=0x%x\n",
 			mdata->vbif_nrt_io.base, mdata->vbif_nrt_io.len);
 
-	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-	if (!res) {
-		pr_err("unable to get MDSS irq\n");
-		rc = -ENOMEM;
-		goto probe_done;
-	}
+	{
+		int mdss_irq = platform_get_irq(pdev, 0);
 
-	mdss_mdp_hw.irq_info = kzalloc(sizeof(struct irq_info), GFP_KERNEL);
-	if (!mdss_mdp_hw.irq_info) {
-		pr_err("no mem to save irq info: kzalloc fail\n");
-		return -ENOMEM;
+		if (mdss_irq < 0) {
+			pr_err("unable to get MDSS irq (%d)\n", mdss_irq);
+			rc = mdss_irq;
+			goto probe_done;
+		}
+
+		mdss_mdp_hw.irq_info = kzalloc(sizeof(struct irq_info), GFP_KERNEL);
+		if (!mdss_mdp_hw.irq_info) {
+			pr_err("no mem to save irq info: kzalloc fail\n");
+			return -ENOMEM;
+		}
+		mdss_mdp_hw.irq_info->irq = mdss_irq;
+		mdss_mdp_hw.ptr = mdata;
 	}
-	mdss_mdp_hw.irq_info->irq = res->start;
-	mdss_mdp_hw.ptr = mdata;
 
 	/*populate hw iomem base info from device tree*/
 	rc = mdss_mdp_parse_dt(pdev);

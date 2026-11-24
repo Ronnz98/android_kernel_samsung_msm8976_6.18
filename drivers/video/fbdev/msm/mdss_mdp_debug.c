@@ -501,7 +501,7 @@ int mdss_mdp_debugfs_init(struct mdss_data_type *mdata)
 
 	mdd = mdata->debug_inf.debug_data;
 	if (!mdd)
-		return -ENOENT;
+		return 0;
 
 	debugfs_create_file("dump", 0644, mdd->root, mdata,
 			&mdss_debugfs_dump_fops);

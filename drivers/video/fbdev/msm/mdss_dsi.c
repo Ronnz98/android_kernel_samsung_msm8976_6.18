@@ -3443,7 +3443,6 @@ int dsi_panel_device_register(struct platform_device *ctrl_pdev,
 	int rc, data;
 	struct dsi_shared_data *sdata;
 	struct mdss_panel_info *pinfo = &(ctrl_pdata->panel_data.panel_info);
-	struct resource *res;
 	struct device_node *fb_node;
 	struct platform_device *dsi_dev;
 
@@ -3536,13 +3535,14 @@ int dsi_panel_device_register(struct platform_device *ctrl_pdev,
 
 	if (ctrl_pdata->dsi_irq_line) {
 		/* DSI has it's own irq line */
-		res = platform_get_resource(ctrl_pdev, IORESOURCE_IRQ, 0);
-		if (!res || res->start == 0) {
-			pr_err("%s:%d unable to get the MDSS irq resources\n",
-							__func__, __LINE__);
+		int dsi_irq = platform_get_irq(ctrl_pdev, 0);
+
+		if (dsi_irq <= 0) {
+			pr_err("%s:%d unable to get the MDSS irq resources (%d)\n",
+							__func__, __LINE__, dsi_irq);
 			return -ENODEV;
 		}
-		rc = mdss_dsi_irq_init(&ctrl_pdev->dev, res->start, ctrl_pdata);
+		rc = mdss_dsi_irq_init(&ctrl_pdev->dev, dsi_irq, ctrl_pdata);
 		if (rc) {
 			dev_err(&ctrl_pdev->dev, "%s: failed to init irq\n",
 							__func__);
