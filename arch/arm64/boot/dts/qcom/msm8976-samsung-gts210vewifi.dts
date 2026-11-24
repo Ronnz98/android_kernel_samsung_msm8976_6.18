@@ -34,6 +34,17 @@
 	qcom,msm-id = <278 0x10001>;
 	qcom,board-id = <8 1>, <8 2>, <8 4>;
 
+	/*
+	 * Samsung MSM8976 ABOOT looks up "/memory" by exact path
+	 * (fdt_path_offset(fdt, "/memory")), not "/memory@80000000".
+	 */
+	/delete-node/ memory@80000000;
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x20000000 0x0 0x60000000>,
+		      <0x0 0x80000000 0x0 0x60000000>;
+	};
+
 	aliases {
 		mmc0 = &sdhc_1; /* SDC1 eMMC slot */
 		mmc1 = &sdhc_2; /* SDC2 SD card slot */
@@ -46,6 +57,7 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+		bootargs = "";
 
 		/*
 		 * Splash left by the bootloader. The panel is 2048x1536
@@ -103,51 +115,6 @@
 			gpios = <&tlmm 113 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_VOLUMEUP>;
 			debounce-interval = <15>;
-		};
-	};
-
-	/*
-	 * Touchscreen bus. The stock kernel uses BLSP2 QUP3 on gpio110/111
-	 * (pin function 3), which pinctrl-msm8976 does not describe yet, so
-	 * both lines are bit-banged. Stock labels the pair "CLK, DATA";
-	 * SDA on the lower pin follows the usual BLSP pin order.
-	 */
-	i2c-touchscreen {
-		compatible = "i2c-gpio";
-		sda-gpios = <&tlmm 110 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		scl-gpios = <&tlmm 111 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-		i2c-gpio,delay-us = <2>;
-
-		pinctrl-0 = <&ts_i2c_default>;
-		pinctrl-names = "default";
-
-		#address-cells = <1>;
-		#size-cells = <0>;
-
-		touchscreen@20 {
-			compatible = "syna,rmi4-i2c";
-			reg = <0x20>;
-
-			interrupts-extended = <&tlmm 65 IRQ_TYPE_LEVEL_LOW>;
-
-			pinctrl-0 = <&ts_int_default>;
-			pinctrl-names = "default";
-
-			vdd-supply = <&reg_ts_vdd>;
-			vio-supply = <&reg_ts_vio>;
-
-			#address-cells = <1>;
-			#size-cells = <0>;
-
-			rmi4-f01@1 {
-				reg = <0x1>;
-				syna,nosleep-mode = <1>;
-			};
-
-			rmi4-f12@12 {
-				reg = <0x12>;
-				syna,sensor-type = <1>;
-			};
 		};
 	};
 
@@ -295,6 +262,12 @@
 		/delete-node/ tz-apps@8dd00000;
 		/delete-node/ memory@8da00000;
 
+		/* Samsung persistent log region right below ramoops */
+		ss_plog@40000000 {
+			reg = <0x0 0x40000000 0x0 0x400000>;
+			no-map;
+		};
+
 		venus_mem: venus@8e100000 {
 			reg = <0x0 0x8e100000 0x0 0x500000>;
 			no-map;
@@ -305,27 +278,34 @@
 			no-map;
 		};
 
-		/* Persistent panic/console/pmsg store in the gap before LK */
-		ramoops@8ea00000 {
+		/* Persistent panic/console/pmsg store matching stock/TWRP persistent_ram */
+		ramoops@40400000 {
 			compatible = "ramoops";
-			reg = <0x0 0x8ea00000 0x0 0x100000>;
+			reg = <0x0 0x40400000 0x0 0x100000>;
 			record-size = <0x40000>;
 			console-size = <0x40000>;
-			ftrace-size = <0x20000>;
+			ftrace-size = <0x40000>;
 			pmsg-size = <0x40000>;
 		};
 
-		lk_mem: lk@8f600000 {
+		/*
+		 * Samsung MSM8976 ABOOT update_device_tree() looks up and
+		 * deletes these exact node names under /reserved-memory
+		 * (lk_region@0 and secdbg_region@0 on normal boot, or
+		 * klog_region@0 in upload mode) and panics if any is missing.
+		 */
+		lk_region@0 {
 			reg = <0x0 0x8f600000 0x0 0x300000>;
 			no-map;
 		};
 
-		/*
-		 * Samsung sec-debug. The stock klog region at 0xa01ff000
-		 * lies inside it.
-		 */
-		secdbg@a0000000 {
+		secdbg_region@0 {
 			reg = <0x0 0xa0000000 0x0 0x800000>;
+			no-map;
+		};
+
+		klog_region@0 {
+			reg = <0x0 0xa01ff000 0x0 0x201000>;
 			no-map;
 		};
 
@@ -386,6 +366,42 @@
 		compatible = "yamaha,yas537";
 		reg = <0x2e>;
 		samsung,iio-name = "yas_magnetometer";
+	};
+};
+
+&blsp2_i2c3 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	touchscreen@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+
+		interrupts-extended = <&tlmm 65 IRQ_TYPE_LEVEL_LOW>;
+
+		pinctrl-0 = <&ts_int_default>;
+		pinctrl-names = "default";
+
+		vdd-supply = <&reg_ts_vdd>;
+		vio-supply = <&reg_ts_vio>;
+
+		syna,startup-delay-ms = <150>;
+		syna,reset-delay-ms = <150>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		rmi4-f01@1 {
+			reg = <0x1>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f12@12 {
+			reg = <0x12>;
+			syna,sensor-type = <1>;
+			touchscreen-inverted-x;
+			touchscreen-swapped-x-y;
+		};
 	};
 };
 
@@ -648,7 +664,12 @@
 };
 
 &tlmm {
-	/* gpio0-3 are blsp1_uart1 for QCA6174 BT on SM-T813 (no TZ SPI SE). */
+	/*
+	 * gpio0-3 are blsp1_uart1 for QCA6174 BT on SM-T813 (not TZ-locked).
+	 * gpio12-15 (blsp1_spi4 / fingerprint SPI) are XPU-locked by TrustZone.
+	 */
+	gpio-reserved-ranges = <12 4>;
+
 	blsp1_uart1_default: blsp1-uart1-default-state {
 		pins = "gpio0", "gpio1", "gpio2", "gpio3";
 		function = "blsp_uart1";
@@ -735,13 +756,6 @@
 			drive-strength = <2>;
 			bias-pull-up;
 		};
-	};
-
-	ts_i2c_default: ts-i2c-default-state {
-		pins = "gpio110", "gpio111";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
 	};
 
 	ts_int_default: ts-int-default-state {
@@ -855,6 +869,34 @@
 &wcnss {
 	/delete-property/ memory-region;
 	status = "disabled";
+};
+
+&gpu_iommu {
+	/*
+	 * TrustZone qcom_scm_restore_sec_cfg(18, 0) configures GPU SMMU + TBUs
+	 * inside OXILI, requiring OXILI_CX_GDSC + OXILI_GX_GDSC (parented in
+	 * gcc-msm8976.c) and the GPU SMMU/TBU/AHB/BIMC clocks enabled.
+	 */
+	power-domains = <&gcc OXILI_GX_GDSC>;
+	clocks = <&gcc GCC_SMMU_CFG_CLK>,
+		 <&gcc GCC_GFX3D_TCU_CLK>,
+		 <&gcc GCC_GFX3D_GTCU_AHB_CLK>,
+		 <&gcc GCC_GFX3D_TBU0_CLK>,
+		 <&gcc GCC_GFX3D_TBU1_CLK>,
+		 <&gcc GCC_GFX3D_BIMC_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_AHB_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_CLK>;
+	clock-names = "iface", "bus", "gtcu_ahb", "tbu0", "tbu1",
+		      "bimc_gfx", "oxili_ahb", "oxili_core";
+};
+
+&soc {
+	/* Required by Samsung ABOOT update_device_tree() when boot cpufreq limit triggers */
+	qcom,msm-cpufreq {
+		qcom,cpufreq-boot-limit {
+			status = "disabled";
+		};
+	};
 };
 
 &xo_board {
