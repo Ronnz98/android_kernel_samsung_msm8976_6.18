@@ -1214,6 +1214,8 @@ static int ci_hdrc_probe(struct platform_device *pdev)
 		}
 	}
 
+	device_init_wakeup(&pdev->dev, true);
+
 	ret = devm_request_irq(dev, ci->irq, ci_irq_handler, IRQF_SHARED,
 			ci->platdata->name, ci);
 	if (ret)
@@ -1234,7 +1236,6 @@ static int ci_hdrc_probe(struct platform_device *pdev)
 	if (ci_otg_is_fsm_mode(ci))
 		ci_hdrc_otg_fsm_start(ci);
 
-	device_set_wakeup_capable(&pdev->dev, true);
 	dbg_create_files(ci);
 
 	return 0;

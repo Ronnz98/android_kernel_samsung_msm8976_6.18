@@ -1024,6 +1024,8 @@ static int _gadget_stop_activity(struct usb_gadget *gadget)
 	ci->suspended = 0;
 	spin_unlock_irqrestore(&ci->lock, flags);
 
+	pm_relax(ci->dev);
+
 	return 0;
 }
 
@@ -1908,6 +1910,9 @@ static int ci_udc_vbus_session(struct usb_gadget *_gadget, int is_active)
 	if (ci->driver)
 		ci_hdrc_gadget_connect(_gadget, is_active);
 
+	if (!is_active)
+		pm_relax(ci->dev);
+
 	return ret;
 }
 
@@ -2239,6 +2244,12 @@ static irqreturn_t udc_irq(struct ci_hdrc *ci)
 				usb_gadget_set_state(&ci->gadget,
 						ci->resume_state);
 			}
+			/*
+			 * Hold a wakeup source while enumerated by an active
+			 * USB host so s2idle does not call udc_suspend() ->
+			 * usb_gadget_disconnect() when the screen turns off.
+			 */
+			pm_stay_awake(ci->dev);
 		}
 
 		if ((USBi_UI | USBi_UEI) & intr)
@@ -2255,6 +2266,7 @@ static irqreturn_t udc_irq(struct ci_hdrc *ci)
 			}
 			usb_gadget_set_state(&ci->gadget,
 					USB_STATE_SUSPENDED);
+			pm_relax(ci->dev);
 		}
 		retval = IRQ_HANDLED;
 	} else {
