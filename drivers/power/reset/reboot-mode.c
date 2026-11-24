@@ -26,7 +26,7 @@ static unsigned int get_reboot_mode_magic(struct reboot_mode_driver *reboot,
 	struct mode_info *info;
 	char cmd_[110];
 
-	if (!cmd)
+	if (!cmd || !cmd[0])
 		cmd = normal;
 
 	list_for_each_entry(info, &reboot->head, list)
@@ -43,6 +43,15 @@ static unsigned int get_reboot_mode_magic(struct reboot_mode_driver *reboot,
 
 	list_for_each_entry(info, &reboot->head, list)
 		if (!strcmp(info->mode, cmd_))
+			return info->magic;
+
+	/*
+	 * Fall back to "normal" if defined (e.g. Android "shell",
+	 * "userrequested", etc.), matching stock 3.10 msm-poweroff.c so
+	 * Samsung LK does not enter offline charger mode on USB VBUS.
+	 */
+	list_for_each_entry(info, &reboot->head, list)
+		if (!strcmp(info->mode, normal))
 			return info->magic;
 
 	return 0;
