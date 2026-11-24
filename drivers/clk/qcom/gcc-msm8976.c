@@ -1259,7 +1259,7 @@ static struct clk_rcg2 byte0_clk_src = {
 		.parent_data = gcc_parent_data_mdss_byte0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_mdss_byte0),
 		.ops = &clk_byte2_ops,
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 	},
 };
 
@@ -1273,7 +1273,7 @@ static struct clk_rcg2 byte1_clk_src = {
 		.parent_data = gcc_parent_data_mdss_byte1,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_mdss_byte1),
 		.ops = &clk_byte2_ops,
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 	},
 };
 
@@ -1345,7 +1345,7 @@ static struct clk_rcg2 pclk0_clk_src = {
 		.parent_data = gcc_parent_data_mdss_pix0,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_mdss_pix0),
 		.ops = &clk_pixel_ops,
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 	},
 };
 
@@ -1359,7 +1359,7 @@ static struct clk_rcg2 pclk1_clk_src = {
 		.parent_data = gcc_parent_data_mdss_pix1,
 		.num_parents = ARRAY_SIZE(gcc_parent_data_mdss_pix1),
 		.ops = &clk_pixel_ops,
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 	},
 };
 
@@ -2855,7 +2855,7 @@ static struct clk_branch gcc_mdss_byte0_clk = {
 				&byte0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -2873,7 +2873,7 @@ static struct clk_branch gcc_mdss_byte1_clk = {
 				&byte1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -2891,7 +2891,7 @@ static struct clk_branch gcc_mdss_esc0_clk = {
 				&esc0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -2909,7 +2909,7 @@ static struct clk_branch gcc_mdss_esc1_clk = {
 				&esc1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -2945,7 +2945,7 @@ static struct clk_branch gcc_mdss_pclk0_clk = {
 				&pclk0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -2963,7 +2963,7 @@ static struct clk_branch gcc_mdss_pclk1_clk = {
 				&pclk1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_DONT_HOLD_STATE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -3833,6 +3833,7 @@ static struct gdsc oxili_gx_gdsc = {
 	.pd = {
 		.name = "oxili_gx_gdsc",
 	},
+	.parent = &oxili_cx_gdsc.pd,
 	.pwrsts = PWRSTS_OFF_ON,
 	.supply = "vdd_gfx",
 	.flags = CLAMP_IO,
@@ -4057,6 +4058,7 @@ static const struct qcom_reset_map gcc_msm8976_resets[] = {
 	[RST_CAMSS_VFE1_BCR]		= { 0x5807c },
 	[RST_CAMSS_CPP_BCR]		= { 0x58080 },
 	[RST_MSS_BCR]			= { 0x71000 },
+	[RST_MDSS_BCR]			= { 0x4d074 },
 };
 
 static struct gdsc *gcc_msm8976_gdscs[] = {
