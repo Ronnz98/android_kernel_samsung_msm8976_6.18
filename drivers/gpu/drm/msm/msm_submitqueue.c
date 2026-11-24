@@ -196,9 +196,13 @@ int msm_submitqueue_create(struct drm_device *drm, struct msm_context *ctx,
 		sz = struct_size(queue, _vm_bind_entity, 1);
 		queue = kzalloc(sz, GFP_KERNEL);
 	} else {
+#ifndef CONFIG_QCOM_KGSL
 		extern int enable_preemption;
 		bool preemption_supported =
 			priv->gpu->nr_rings == 1 && enable_preemption != 0;
+#else
+		bool preemption_supported = false;
+#endif
 
 		if (flags & MSM_SUBMITQUEUE_ALLOW_PREEMPT && preemption_supported)
 			return -EINVAL;
