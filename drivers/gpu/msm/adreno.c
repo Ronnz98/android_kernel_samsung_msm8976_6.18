@@ -167,7 +167,17 @@ unsigned int adreno_get_rptr(struct adreno_ringbuffer *rb)
 
 	if (adreno_is_a3xx(adreno_dev))
 		kgsl_regread(device, A3XX_CP_RB_RPTR, &rptr);
-	else
+	else if (adreno_is_a510(adreno_dev)) {
+		void __iomem *rptr_reg;
+
+		if (!kgsl_state_is_awake(device))
+			return rb->wptr;
+		rptr_reg = kgsl_regmap_virt(&device->regmap, A5XX_CP_RB_RPTR);
+		if (rptr_reg)
+			rptr = readl_relaxed(rptr_reg);
+		else
+			rptr = rb->wptr;
+	} else
 		kgsl_sharedmem_readl(device->scratch, &rptr,
 				SCRATCH_RB_OFFSET(rb->id, rptr));
 
@@ -1880,8 +1890,8 @@ static int _adreno_start(struct adreno_device *adreno_dev)
 	/* Clear the busy_data stats - we're starting over from scratch */
 	memset(&adreno_dev->busy_data, 0, sizeof(adreno_dev->busy_data));
 
-	/* Soft reset the GPU if a regulator is stuck on*/
-	if (regulator_left_on)
+	/* Soft reset the GPU if a regulator is stuck on or on A510 (genpd) */
+	if (regulator_left_on || adreno_is_a510(adreno_dev))
 		_soft_reset(adreno_dev);
 
 	/* Start the GPU */
@@ -2723,6 +2733,10 @@ void adreno_isense_regread(struct adreno_device *adreno_dev,
 bool adreno_gx_is_on(struct adreno_device *adreno_dev)
 {
 	const struct adreno_gpudev *gpudev  = ADRENO_GPU_DEVICE(adreno_dev);
+
+	/* a3xx/a5xx have no GMU/GX rail tracking: GX is on whenever GPU is powered */
+	if (!gpudev->gx_is_on)
+		return true;
 
 	return gpudev->gx_is_on(adreno_dev);
 }

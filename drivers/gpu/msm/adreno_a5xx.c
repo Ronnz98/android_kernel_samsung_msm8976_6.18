@@ -257,13 +257,16 @@ static void a5xx_protect_init(struct adreno_device *adreno_dev)
 
 	/*
 	 * For a530 and a540 the SMMU region is 0x20000 bytes long and 0x10000
-	 * bytes on all other targets. The base offset for both is 0x40000.
-	 * Write it to the next available slot
+	 * bytes on all other targets. The base byte offset for both is 0x40000.
+	 * _setprotectreg() takes a DWORD base and a log2 DWORD count, so
+	 * convert (0x40000 bytes -> 0x10000 dwords) - passing the byte offset
+	 * overflows the 20-bit address field and protects dwords 0..0xFFFF,
+	 * which faults on ordinary reads such as RBBM_ALWAYSON_COUNTER.
 	 */
 	if (adreno_is_a530(adreno_dev) || adreno_is_a540(adreno_dev))
-		_setprotectreg(device, reg + 1, 0x40000, ilog2(0x20000));
+		_setprotectreg(device, reg + 1, 0x40000 >> 2, ilog2(0x20000 >> 2));
 	else
-		_setprotectreg(device, reg + 1, 0x40000, ilog2(0x10000));
+		_setprotectreg(device, reg + 1, 0x40000 >> 2, ilog2(0x10000 >> 2));
 }
 
 /*
@@ -1793,37 +1796,61 @@ static int a5xx_send_me_init(struct adreno_device *adreno_dev,
 	unsigned int *cmds;
 	int i = 0, ret;
 
-	cmds = adreno_ringbuffer_allocspace(rb, 9);
-	if (IS_ERR(cmds))
-		return PTR_ERR(cmds);
+	if (adreno_is_a510(adreno_dev)) {
+		/*
+		 * Match stock MSM8976 a530_pm4.fw CP_ME_INIT packet exactly:
+		 * 7 payload dwords, mask 0x0f (no UCODE_WORKAROUND_MASK),
+		 * with the 2 drawcall filter dwords explicitly zeroed so no
+		 * 0xaaaaaaaa poison words are left inside the packet.
+		 */
+		cmds = adreno_ringbuffer_allocspace(rb, 8);
+		if (IS_ERR(cmds))
+			return PTR_ERR(cmds);
 
-	cmds[i++] = cp_type7_packet(CP_ME_INIT, 8);
-
-	/* Enabled ordinal mask */
-	cmds[i++] = CP_INIT_MASK;
-
-	if (CP_INIT_MASK & CP_INIT_MAX_CONTEXT)
+		cmds[i++] = cp_type7_packet(CP_ME_INIT, 7);
+		cmds[i++] = 0x0000000f;
 		cmds[i++] = 0x00000003;
-
-	if (CP_INIT_MASK & CP_INIT_ERROR_DETECTION_CONTROL)
 		cmds[i++] = 0x20000000;
+		cmds[i++] = 0x00000000;
+		cmds[i++] = 0x00000000;
+		cmds[i++] = 0x00000000;
+		cmds[i++] = 0x00000000;
+	} else {
+		cmds = adreno_ringbuffer_allocspace(rb, 9);
+		if (IS_ERR(cmds))
+			return PTR_ERR(cmds);
 
-	if (CP_INIT_MASK & CP_INIT_HEADER_DUMP) {
-		/* Header dump address */
-		cmds[i++] = 0x00000000;
-		/* Header dump enable and dump size */
-		cmds[i++] = 0x00000000;
+		cmds[i++] = cp_type7_packet(CP_ME_INIT, 8);
+
+		/* Enabled ordinal mask */
+		cmds[i++] = CP_INIT_MASK;
+
+		if (CP_INIT_MASK & CP_INIT_MAX_CONTEXT)
+			cmds[i++] = 0x00000003;
+
+		if (CP_INIT_MASK & CP_INIT_ERROR_DETECTION_CONTROL)
+			cmds[i++] = 0x20000000;
+
+		if (CP_INIT_MASK & CP_INIT_HEADER_DUMP) {
+			/* Header dump address */
+			cmds[i++] = 0x00000000;
+			/* Header dump enable and dump size */
+			cmds[i++] = 0x00000000;
+		}
+
+		if (CP_INIT_MASK & CP_INIT_DRAWCALL_FILTER_RANGE) {
+			/* Start range */
+			cmds[i++] = 0x00000000;
+			/* End range (inclusive) */
+			cmds[i++] = 0x00000000;
+		}
+
+		if (CP_INIT_MASK & CP_INIT_UCODE_WORKAROUND_MASK)
+			cmds[i++] = _me_init_ucode_workarounds(adreno_dev);
+
+		while (i < 9)
+			cmds[i++] = 0x00000000;
 	}
-
-	if (CP_INIT_MASK & CP_INIT_DRAWCALL_FILTER_RANGE) {
-		/* Start range */
-		cmds[i++] = 0x00000000;
-		/* End range (inclusive) */
-		cmds[i++] = 0x00000000;
-	}
-
-	if (CP_INIT_MASK & CP_INIT_UCODE_WORKAROUND_MASK)
-		cmds[i++] = _me_init_ucode_workarounds(adreno_dev);
 
 	ret = a5xx_ringbuffer_submit(rb, NULL, true);
 	if (!ret) {
@@ -1880,6 +1907,21 @@ static int a5xx_rb_start(struct adreno_device *adreno_dev)
 		lower_32_bits(rb->buffer_desc->gpuaddr));
 	kgsl_regwrite(device, A5XX_CP_RB_BASE_HI,
 		upper_32_bits(rb->buffer_desc->gpuaddr));
+	kgsl_regwrite(device, A5XX_CP_RB_WPTR, 0);
+
+	if (adreno_is_a510(adreno_dev)) {
+		unsigned int rptr = 0;
+
+		kgsl_regread(device, A5XX_CP_RB_RPTR, &rptr);
+		if (rptr && rptr < KGSL_RB_DWORDS) {
+			dev_warn(device->dev,
+				 "A510 CP_RB_RPTR=%u non-zero after reset, syncing wptr\n",
+				 rptr);
+			rb->wptr = rptr;
+			rb->_wptr = rptr;
+			kgsl_regwrite(device, A5XX_CP_RB_WPTR, rptr);
+		}
+	}
 
 	ret = a5xx_microcode_load(adreno_dev);
 	if (ret)
@@ -2379,7 +2421,8 @@ static bool a5xx_hw_isidle(struct adreno_device *adreno_dev)
 static int a5xx_clear_pending_transactions(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
-	u32 mask = A5XX_VBIF_XIN_HALT_CTRL0_MASK;
+	u32 mask = adreno_is_a510(adreno_dev) ?
+		A510_VBIF_XIN_HALT_CTRL0_MASK : A5XX_VBIF_XIN_HALT_CTRL0_MASK;
 	int ret;
 
 	kgsl_regwrite(device, A5XX_VBIF_XIN_HALT_CTRL0, mask);

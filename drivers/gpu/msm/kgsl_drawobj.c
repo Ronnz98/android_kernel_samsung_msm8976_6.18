@@ -1377,6 +1377,16 @@ int kgsl_drawobj_cmd_add_cmdlist(struct kgsl_device *device,
 	if (ret <= 0)
 		return ret;
 
+	/*
+	 * Legacy 3.10-era libgsl.so passes total array byte size
+	 * (count * sizeof(obj)) instead of single-element size.
+	 * Stock 3.10 _copy_from_user() copied min(ksize, usize), whereas
+	 * copy_struct_from_user() checks trailing bytes for zero and fails
+	 * with -E2BIG -> -EFAULT whenever count > 1.
+	 */
+	if (count > 1 && size == count * sizeof(obj))
+		size = sizeof(obj);
+
 	for (i = 0; i < count; i++) {
 		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
 			return -EFAULT;
@@ -1415,6 +1425,16 @@ int kgsl_drawobj_cmd_add_memlist(struct kgsl_device *device,
 	ret = _verify_input_list(count, ptr, size);
 	if (ret <= 0)
 		return ret;
+
+	/*
+	 * Legacy 3.10-era libgsl.so passes total array byte size
+	 * (count * sizeof(obj)) instead of single-element size.
+	 * Stock 3.10 _copy_from_user() copied min(ksize, usize), whereas
+	 * copy_struct_from_user() checks trailing bytes for zero and fails
+	 * with -E2BIG -> -EFAULT whenever count > 1.
+	 */
+	if (count > 1 && size == count * sizeof(obj))
+		size = sizeof(obj);
 
 	for (i = 0; i < count; i++) {
 		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
@@ -1493,6 +1513,10 @@ int kgsl_drawobj_sync_add_synclist(struct kgsl_device *device,
 
 	if (syncobj->synclist == NULL)
 		return -ENOMEM;
+
+	/* Legacy 3.10-era libgsl.so passes count * sizeof(syncpoint). */
+	if (count > 1 && size == count * sizeof(syncpoint))
+		size = sizeof(syncpoint);
 
 	for (i = 0; i < count; i++) {
 		if (copy_struct_from_user(&syncpoint, sizeof(syncpoint), ptr, size))

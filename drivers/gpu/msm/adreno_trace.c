@@ -3,8 +3,8 @@
  * Copyright (c) 2021 The Linux Foundation. All rights reserved.
  */
 
-#include <linux/trace.h>
 #include "adreno.h"
+#include <linux/trace.h>
 
 /* Instantiate tracepoints */
 #define CREATE_TRACE_POINTS

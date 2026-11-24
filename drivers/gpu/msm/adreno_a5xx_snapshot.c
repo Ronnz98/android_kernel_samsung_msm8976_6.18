@@ -1166,19 +1166,23 @@ void a5xx_crashdump_init(struct adreno_device *adreno_dev)
 	/* Now allocate the script and data buffers */
 
 	/* The script buffers needs 2 extra qwords on the end */
-	if (!IS_ERR_OR_NULL(capturescript))
+	if (IS_ERR_OR_NULL(capturescript))
 		capturescript = kgsl_allocate_global(device,
 			script_size + 16, 0, KGSL_MEMFLAGS_GPUREADONLY,
-			KGSL_MEMDESC_PRIVILEGED, "capturescript");
+			ADRENO_FEATURE(adreno_dev, ADRENO_APRIV) ?
+				KGSL_MEMDESC_PRIVILEGED : 0,
+			"capturescript");
 
-	if (IS_ERR(capturescript))
+	if (IS_ERR_OR_NULL(capturescript))
 		return;
 
-	if (!IS_ERR_OR_NULL(registers))
+	if (IS_ERR_OR_NULL(registers))
 		registers = kgsl_allocate_global(device, data_size, 0, 0,
-			KGSL_MEMDESC_PRIVILEGED, "capturescript_regs");
+			ADRENO_FEATURE(adreno_dev, ADRENO_APRIV) ?
+				KGSL_MEMDESC_PRIVILEGED : 0,
+			"capturescript_regs");
 
-	if (IS_ERR(registers))
+	if (IS_ERR_OR_NULL(registers))
 		return;
 
 	/* Build the crash script */

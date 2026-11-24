@@ -321,11 +321,13 @@ u32 a5xx_preemption_pre_ibsubmit(struct adreno_device *adreno_dev,
 			struct adreno_context *drawctxt, u32 *cmds)
 {
 	unsigned int *cmds_orig = cmds;
-	uint64_t gpuaddr = rb->preemption_desc->gpuaddr;
+	uint64_t gpuaddr;
 	unsigned int preempt_style = 0;
 
 	if (!adreno_is_preemption_enabled(adreno_dev))
 		return 0;
+
+	gpuaddr = rb->preemption_desc->gpuaddr;
 
 	if (drawctxt) {
 		/*
@@ -468,7 +470,9 @@ static int a5xx_preemption_ringbuffer_init(struct adreno_device *adreno_dev,
 	if (IS_ERR_OR_NULL(rb->preemption_desc))
 		rb->preemption_desc = kgsl_allocate_global(device,
 			A5XX_CP_CTXRECORD_SIZE_IN_BYTES, SZ_16K, 0,
-			KGSL_MEMDESC_PRIVILEGED, "preemption_desc");
+			ADRENO_FEATURE(adreno_dev, ADRENO_APRIV) ?
+				KGSL_MEMDESC_PRIVILEGED : 0,
+			"preemption_desc");
 
 	if (IS_ERR(rb->preemption_desc))
 		return PTR_ERR(rb->preemption_desc);
@@ -537,7 +541,9 @@ int a5xx_preemption_init(struct adreno_device *adreno_dev)
 	/* Allocate mem for storing preemption smmu record */
 	if (kgsl_mmu_is_perprocess(&device->mmu) && IS_ERR_OR_NULL(iommu->smmu_info))
 		iommu->smmu_info = kgsl_allocate_global(device, PAGE_SIZE, 0,
-			KGSL_MEMFLAGS_GPUREADONLY, KGSL_MEMDESC_PRIVILEGED,
+			KGSL_MEMFLAGS_GPUREADONLY,
+			ADRENO_FEATURE(adreno_dev, ADRENO_APRIV) ?
+				KGSL_MEMDESC_PRIVILEGED : 0,
 			"smmu_info");
 
 	if (IS_ERR(iommu->smmu_info))

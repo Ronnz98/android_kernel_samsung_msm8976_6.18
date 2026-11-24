@@ -1594,6 +1594,13 @@ static inline bool adreno_long_ib_detect(struct adreno_device *adreno_dev)
 static inline bool adreno_support_64bit(struct adreno_device *adreno_dev)
 {
 	/*
+	 * MSM8976 (Adreno 510) uses qcom_iommu ARM_32_LPAE_S1 (32-bit IOVA)
+	 * and stock Adreno 510 blobs expect KGSL_PROP_DEVICE_BITNESS == 32.
+	 */
+	if (adreno_is_a510(adreno_dev))
+		return false;
+
+	/*
 	 * The IOMMU API takes a unsigned long for the iova so we can't support
 	 * 64 bit addresses when the kernel is in 32 bit mode even if we wanted
 	 * so we need to check that we are using a5xx or newer and that the

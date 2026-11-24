@@ -69,7 +69,7 @@ int a5xx_ringbuffer_submit(struct adreno_ringbuffer *rb,
 	adreno_get_submit_time(adreno_dev, rb, time);
 	adreno_profile_submit_time(time);
 
-	if (sync) {
+	if (sync && !adreno_is_a510(adreno_dev)) {
 		u32 *cmds = adreno_ringbuffer_allocspace(rb, 3);
 
 		if (IS_ERR(cmds))
@@ -101,10 +101,15 @@ int a5xx_ringbuffer_init(struct adreno_device *adreno_dev)
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int i;
 
-	if (IS_ERR_OR_NULL(device->scratch))
+	if (IS_ERR_OR_NULL(device->scratch)) {
+		u32 priv = KGSL_MEMDESC_RANDOM;
+
+		if (ADRENO_FEATURE(adreno_dev, ADRENO_APRIV))
+			priv |= KGSL_MEMDESC_PRIVILEGED;
+
 		device->scratch = kgsl_allocate_global(device, PAGE_SIZE,
-			0, 0, KGSL_MEMDESC_RANDOM | KGSL_MEMDESC_PRIVILEGED,
-			"scratch");
+			0, 0, priv, "scratch");
+	}
 
 	if (IS_ERR(device->scratch))
 		return PTR_ERR(device->scratch);

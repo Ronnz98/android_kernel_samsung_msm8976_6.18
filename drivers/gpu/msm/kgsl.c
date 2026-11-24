@@ -2246,9 +2246,18 @@ done:
 	 * -EPROTO is a "success" error - it just tells the user that the
 	 * context had previously faulted
 	 */
-	if (result && result != -EPROTO)
+	if (result && result != -EPROTO) {
+		if (result != -EAGAIN && result != -ERESTARTSYS)
+			dev_warn_ratelimited(device->dev,
+				"gpu_command failed ctx=%u ret=%ld flags=0x%llx cmds=%u(%u) objs=%u(%u) syncs=%u(%u) ts=%u\n",
+				param->context_id, result, param->flags,
+				param->numcmds, param->cmdsize,
+				param->numobjs, param->objsize,
+				param->numsyncs, param->syncsize,
+				param->timestamp);
 		while (i--)
 			kgsl_drawobj_destroy(drawobj[i]);
+	}
 
 	kgsl_context_put(context);
 	return result;

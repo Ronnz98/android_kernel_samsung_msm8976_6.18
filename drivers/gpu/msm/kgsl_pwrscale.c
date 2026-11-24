@@ -245,16 +245,12 @@ int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flags)
 
 	if (!pwrscale->devfreq_enabled) {
 		/*
-		 * When we try to use performance governor, this function
-		 * will called by devfreq driver, while adding governor using
-		 * devfreq_add_device.
-		 * To add and start performance governor successfully during
-		 * probe, return 0 when we reach here. pwrscale->enabled will
-		 * be set to true after successfully starting the governor.
+		 * While GPU is idle/slumber (devfreq_enabled == false), keep
+		 * the current frequency and return 0 so devfreq's periodic
+		 * monitor does not flood dmesg with -EPROTO (-71) errors.
 		 */
-		if (!pwrscale->enabled)
-			return 0;
-		return -EPROTO;
+		*freq = kgsl_pwrctrl_active_freq(&device->pwrctrl);
+		return 0;
 	}
 	pwr = &device->pwrctrl;
 
@@ -301,8 +297,14 @@ int kgsl_devfreq_get_dev_status(struct device *dev,
 		return -ENODEV;
 	if (stat == NULL)
 		return -EINVAL;
-	if (!device->pwrscale.devfreq_enabled)
-		return -EPROTO;
+	if (!device->pwrscale.devfreq_enabled) {
+		stat->total_time = 0;
+		stat->busy_time = 0;
+		stat->current_frequency =
+			kgsl_pwrctrl_active_freq(&device->pwrctrl);
+		stat->private_data = &device->active_context_count;
+		return 0;
+	}
 
 	pwrscale = &device->pwrscale;
 	pwrctrl = &device->pwrctrl;
@@ -379,16 +381,12 @@ int kgsl_devfreq_get_cur_freq(struct device *dev, unsigned long *freq)
 
 	if (!pwrscale->devfreq_enabled) {
 		/*
-		 * When we try to use performance governor, this function
-		 * will called by devfreq driver, while adding governor using
-		 * devfreq_add_device.
-		 * To add and start performance governor successfully during
-		 * probe, return 0 when we reach here. pwrscale->enabled will
-		 * be set to true after successfully starting the governor.
+		 * While GPU is idle/slumber (devfreq_enabled == false), keep
+		 * the current frequency and return 0 so devfreq's periodic
+		 * monitor does not flood dmesg with -EPROTO (-71) errors.
 		 */
-		if (!pwrscale->enabled)
-			return 0;
-		return -EPROTO;
+		*freq = kgsl_pwrctrl_active_freq(&device->pwrctrl);
+		return 0;
 	}
 
 	mutex_lock(&device->mutex);
@@ -412,8 +410,14 @@ int kgsl_busmon_get_dev_status(struct device *dev,
 	struct xstats *b;
 	struct kgsl_device *device = dev_get_drvdata(dev);
 
-	if (!device->pwrscale.devfreq_enabled)
-		return -EPROTO;
+	if (!device->pwrscale.devfreq_enabled) {
+		stat->total_time = 0;
+		stat->busy_time = 0;
+		stat->current_frequency =
+			kgsl_pwrctrl_active_freq(&device->pwrctrl);
+		stat->private_data = &device->active_context_count;
+		return 0;
+	}
 
 	stat->total_time = last_status.total_time;
 	stat->busy_time = last_status.busy_time;
@@ -469,7 +473,7 @@ int kgsl_busmon_target(struct device *dev, unsigned long *freq, u32 flags)
 	if (!device->pwrscale.enabled)
 		return 0;
 	if (!device->pwrscale.devfreq_enabled)
-		return -EPROTO;
+		return 0;
 
 	pwr = &device->pwrctrl;
 
