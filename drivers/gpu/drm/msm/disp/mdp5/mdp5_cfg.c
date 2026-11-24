@@ -787,15 +787,13 @@ static const struct mdp5_cfg_hw msm8x76_config = {
 			MDP_PIPE_CAP_SW_PIX_EXT	|
 			0,
 	},
-	.pipe_cursor = {
-		.count = 1,
-		.base = { 0x440DC },
-		.caps = MDP_PIPE_CAP_HFLIP	|
-			MDP_PIPE_CAP_VFLIP	|
-			MDP_PIPE_CAP_SW_PIX_EXT	|
-			MDP_PIPE_CAP_CURSOR	|
-			0,
-	},
+	/*
+	 * Note: 0x440dc on MSM8976 (MDP5 v1.11) is LM0's built-in hardware
+	 * cursor (REG_MDP5_LM_CURSOR_IMG_SIZE, handled via lm_cursor_enabled),
+	 * NOT a standalone SSPP cursor pipe like 0x34000 on MSM8996. Exposing
+	 * 0x440dc as SSPP_CURSOR0 wrote SSPP registers into LM0 and aliased
+	 * SMP client 1 (SSPP_VIG0) on release.
+	 */
 	.lm = {
 		.count = 2,
 		.base = { 0x44000, 0x45000 },

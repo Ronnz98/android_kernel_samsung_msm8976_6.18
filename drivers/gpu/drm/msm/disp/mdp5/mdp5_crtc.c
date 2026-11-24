@@ -50,6 +50,7 @@ struct mdp5_crtc {
 	struct mdp_irq pp_done;
 
 	struct completion pp_completion;
+	bool pp_pending;
 
 	bool lm_cursor_enabled;
 
@@ -85,7 +86,9 @@ static void request_pending(struct drm_crtc *crtc, uint32_t pending)
 static void request_pp_done_pending(struct drm_crtc *crtc)
 {
 	struct mdp5_crtc *mdp5_crtc = to_mdp5_crtc(crtc);
+
 	reinit_completion(&mdp5_crtc->pp_completion);
+	mdp5_crtc->pp_pending = true;
 }
 
 static u32 crtc_flush(struct drm_crtc *crtc, u32 flush_mask)
@@ -515,6 +518,8 @@ static void mdp5_crtc_atomic_disable(struct drm_crtc *crtc,
 		spin_unlock_irqrestore(&mdp5_kms->dev->event_lock, flags);
 	}
 
+	mdp5_crtc->pp_pending = false;
+	complete_all(&mdp5_crtc->pp_completion);
 	mdp5_crtc->enabled = false;
 }
 
@@ -820,6 +825,11 @@ static void mdp5_crtc_atomic_flush(struct drm_crtc *crtc,
 
 	blend_setup(crtc);
 
+	/* XXX are we leaking out state here? */
+	mdp5_crtc->vblank.irqmask = mdp5_cstate->vblank_irqmask;
+	mdp5_crtc->err.irqmask = mdp5_cstate->err_irqmask;
+	mdp5_crtc->pp_done.irqmask = mdp5_cstate->pp_done_irqmask;
+
 	/* PP_DONE irq is only used by command mode for now.
 	 * It is better to request pending before FLUSH and START trigger
 	 * to make sure no pp_done irq missed.
@@ -830,11 +840,6 @@ static void mdp5_crtc_atomic_flush(struct drm_crtc *crtc,
 		request_pp_done_pending(crtc);
 
 	mdp5_crtc->flushed_mask = crtc_flush_all(crtc);
-
-	/* XXX are we leaking out state here? */
-	mdp5_crtc->vblank.irqmask = mdp5_cstate->vblank_irqmask;
-	mdp5_crtc->err.irqmask = mdp5_cstate->err_irqmask;
-	mdp5_crtc->pp_done.irqmask = mdp5_cstate->pp_done_irqmask;
 
 	request_pending(crtc, PENDING_FLIP);
 }
@@ -1211,6 +1216,7 @@ static void mdp5_crtc_pp_done_irq(struct mdp_irq *irq, uint32_t irqstatus)
 	struct mdp5_crtc *mdp5_crtc = container_of(irq, struct mdp5_crtc,
 								pp_done);
 
+	mdp5_crtc->pp_pending = false;
 	complete_all(&mdp5_crtc->pp_completion);
 }
 
@@ -1221,11 +1227,80 @@ static void mdp5_crtc_wait_for_pp_done(struct drm_crtc *crtc)
 	struct mdp5_crtc_state *mdp5_cstate = to_mdp5_crtc_state(crtc->state);
 	int ret;
 
+	if (!mdp5_crtc->enabled || !mdp5_crtc->pp_pending)
+		return;
+
 	ret = wait_for_completion_timeout(&mdp5_crtc->pp_completion,
-						msecs_to_jiffies(50));
-	if (ret == 0)
-		dev_warn_ratelimited(dev->dev, "pp done time out, lm=%d\n",
-				     mdp5_cstate->pipeline.mixer->lm);
+						msecs_to_jiffies(100));
+	mdp5_crtc->pp_pending = false;
+	if (ret == 0) {
+		struct mdp5_kms *mdp5_kms = get_kms(crtc);
+
+		if (mdp5_crtc->enabled && pm_runtime_active(&mdp5_kms->pdev->dev)) {
+			u32 intr_en = mdp5_read(mdp5_kms, REG_MDP5_INTR_EN);
+			u32 intr_st = mdp5_read(mdp5_kms, REG_MDP5_INTR_STATUS);
+			u32 pp_mask = mdp5_cstate->pp_done_irqmask;
+			int pp = mdp5_cstate->pipeline.mixer->pp;
+			int spp = mdp5_cstate->pipeline.intf ? mdp5_cstate->pipeline.intf->slave_pp : -1;
+			int ctl_id = mdp5_cstate->ctl ? mdp5_ctl_get_ctl_id(mdp5_cstate->ctl) : -1;
+
+			/* Match stock 3.10 mdss_mdp_intf_cmd.c:780-795 */
+			if (pp_mask && (intr_st & pp_mask)) {
+				mdp5_write(mdp5_kms, REG_MDP5_INTR_CLEAR, pp_mask);
+				complete_all(&mdp5_crtc->pp_completion);
+				dev_warn_ratelimited(dev->dev,
+					"pp done latched without irq, lm=%d en=%08x st=%08x\n",
+					mdp5_cstate->pipeline.mixer->lm,
+					intr_en, intr_st);
+				return;
+			}
+
+			dev_warn_ratelimited(dev->dev,
+				"pp done time out, recovering lm=%d en=%08x st=%08x intf_sel=%08x split=%x/%x/%x ppb=%x/%x ctl=%08x/%08x/%08x pp0=%x/%08x/%08x spp=%x/%08x\n",
+				mdp5_cstate->pipeline.mixer->lm,
+				intr_en, intr_st,
+				mdp5_read(mdp5_kms, REG_MDP5_DISP_INTF_SEL),
+				mdp5_read(mdp5_kms, 0x2f4),
+				mdp5_read(mdp5_kms, 0x2f8),
+				mdp5_read(mdp5_kms, 0x3f0),
+				mdp5_read(mdp5_kms, 0x420),
+				mdp5_read(mdp5_kms, 0x424),
+				ctl_id >= 0 ? mdp5_read(mdp5_kms, REG_MDP5_CTL_OP(ctl_id)) : 0,
+				ctl_id >= 0 ? mdp5_read(mdp5_kms, REG_MDP5_CTL_FLUSH(ctl_id)) : 0,
+				ctl_id >= 0 ? mdp5_read(mdp5_kms, REG_MDP5_CTL_LAYER_REG(ctl_id, 0)) : 0,
+				mdp5_read(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(pp)),
+				mdp5_read(mdp5_kms, REG_MDP5_PP_SYNC_CONFIG_VSYNC(pp)),
+				mdp5_read(mdp5_kms, REG_MDP5_PP_INT_COUNT_VAL(pp)),
+				spp >= 0 ? mdp5_read(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(spp)) : 0,
+				spp >= 0 ? mdp5_read(mdp5_kms, REG_MDP5_PP_INT_COUNT_VAL(spp)) : 0);
+
+			/*
+			 * Hardware recovery (matching stock 3.10 mdss_mdp_cmd_intf_recovery +
+			 * mdss_mdp_ctl_reset + mdss_dsi_sw_reset): reset the wedged MDP5 CTL
+			 * path and bonded DSI0+DSI1 controllers together, restore the CTL /
+			 * PP-split pipeline and blend stages, and re-kickoff the frame once.
+			 */
+			if (mdp5_cstate->ctl) {
+				mdp5_ctl_reset(mdp5_cstate->ctl);
+				msm_dsi_manager_sw_reset_bonded();
+				mdp5_ctl_set_pipeline(mdp5_cstate->ctl,
+						      &mdp5_cstate->pipeline);
+				blend_setup(crtc);
+				if (pp_mask)
+					mdp5_write(mdp5_kms, REG_MDP5_INTR_CLEAR, pp_mask);
+				reinit_completion(&mdp5_crtc->pp_completion);
+				mdp5_crtc->flushed_mask = crtc_flush_all(crtc);
+				if (!wait_for_completion_timeout(&mdp5_crtc->pp_completion,
+								 msecs_to_jiffies(50)) &&
+				    pp_mask &&
+				    (mdp5_read(mdp5_kms, REG_MDP5_INTR_STATUS) & pp_mask)) {
+					mdp5_write(mdp5_kms, REG_MDP5_INTR_CLEAR, pp_mask);
+				}
+			}
+		}
+
+		complete_all(&mdp5_crtc->pp_completion);
+	}
 }
 
 static void mdp5_crtc_wait_for_flush_done(struct drm_crtc *crtc)
@@ -1340,6 +1415,7 @@ struct drm_crtc *mdp5_crtc_init(struct drm_device *dev,
 	spin_lock_init(&mdp5_crtc->lm_lock);
 	spin_lock_init(&mdp5_crtc->cursor.lock);
 	init_completion(&mdp5_crtc->pp_completion);
+	complete_all(&mdp5_crtc->pp_completion);
 
 	mdp5_crtc->vblank.irq = mdp5_crtc_vblank_irq;
 	mdp5_crtc->err.irq = mdp5_crtc_err_irq;

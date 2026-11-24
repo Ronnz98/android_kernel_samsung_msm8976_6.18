@@ -7,17 +7,104 @@
 
 #include <linux/delay.h>
 #include <linux/interconnect.h>
+#include <linux/interrupt.h>
 #include <linux/of_irq.h>
+#include <linux/pm_opp.h>
 
 #include <drm/drm_debugfs.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_file.h>
 #include <drm/drm_vblank.h>
 
+#include "disp/msm_disp_snapshot.h"
 #include "msm_drv.h"
 #include "msm_gem.h"
 #include "msm_mmu.h"
 #include "mdp5_kms.h"
+
+static void mdp5_program_msm8976_qos(struct mdp5_kms *mdp5_kms)
+{
+	unsigned long flags;
+	void __iomem *vbif;
+
+	if (!mdp5_kms->cfg || mdp5_cfg_get_hw_rev(mdp5_kms->cfg) != 11)
+		return;
+
+	spin_lock_irqsave(&mdp5_kms->resource_lock, flags);
+	/* Stock 3.10 msm8976-mdss.dtsi qcom,mdp-settings + panic ctrl + RT sel */
+	mdp5_write(mdp5_kms, 0x0178, 0x00000133);
+	mdp5_write(mdp5_kms, 0x017c, 0x0000ffff);
+	mdp5_write(mdp5_kms, 0x0180, 0x0000000f);
+	mdp5_write(mdp5_kms, 0x0184, 0x0000ffc0);
+	mdp5_write(mdp5_kms, 0x0190, 0x00000000);
+	mdp5_write(mdp5_kms, 0x01e0, 0x000000e4);
+	mdp5_write(mdp5_kms, 0x01e4, 0x00000000);
+	/* Match live stock 3.10 per-pipe SSPP_QOS_CTRL (pipe + 0x6c = 1) */
+	mdp5_write(mdp5_kms, 0x0406c, 0x00000001); /* VIG0 (0x506c - 0x1000) */
+	mdp5_write(mdp5_kms, 0x0606c, 0x00000001); /* VIG1 (0x706c - 0x1000) */
+	mdp5_write(mdp5_kms, 0x1406c, 0x00000001); /* RGB0 (0x1506c - 0x1000) */
+	mdp5_write(mdp5_kms, 0x1606c, 0x00000001); /* RGB1 (0x1706c - 0x1000) */
+	mdp5_write(mdp5_kms, 0x2406c, 0x00000001); /* DMA0 (0x2506c - 0x1000) */
+	/* Clear stale LK DSPP0_OP_MODE (0x55000 - 0x1000; stock 3.10 = 0) */
+	mdp5_write(mdp5_kms, 0x54000, 0x00000000);
+	spin_unlock_irqrestore(&mdp5_kms->resource_lock, flags);
+
+	/* Match stock 3.10 MSM8976 VBIF RT QoS & OT limits (0x01ab0000) */
+	vbif = ioremap(0x01ab0000, 0x1000);
+	if (vbif) {
+		writel_relaxed(0x00000000, vbif + 0x004);
+		writel_relaxed(0x0000aaaa, vbif + 0x020);
+		writel_relaxed(0x0000aaaa, vbif + 0x024);
+		writel_relaxed(0x0000aaaa, vbif + 0x028);
+		writel_relaxed(0x0000ffff, vbif + 0x02c);
+		writel_relaxed(0x00101010, vbif + 0x0b0);
+		writel_relaxed(0x10001010, vbif + 0x0b4);
+		writel_relaxed(0x10000000, vbif + 0x0c0);
+		writel_relaxed(0x00100000, vbif + 0x0c4);
+		writel_relaxed(0x00002020, vbif + 0x0d0);
+		writel_relaxed(0x00002020, vbif + 0x0d4);
+		writel_relaxed(0x00000707, vbif + 0x0d8);
+		writel_relaxed(0x76543210, vbif + 0x100);
+		writel_relaxed(0x22222222, vbif + 0x160);
+		wmb();
+		iounmap(vbif);
+	}
+}
+
+static void mdp5_kms_snapshot(struct msm_disp_state *disp_state,
+			      struct msm_kms *kms)
+{
+	struct mdp5_kms *mdp5_kms = to_mdp5_kms(to_mdp_kms(kms));
+	void __iomem *vbif;
+
+	pm_runtime_get_sync(&mdp5_kms->pdev->dev);
+
+	/* mmio starts at MDSS+0x1000 (MDP_TOP = 0x0000) */
+	msm_disp_snapshot_add_block(disp_state, 0x460,
+				    mdp5_kms->mmio + 0x00000, "mdp_top");
+	msm_disp_snapshot_add_block(disp_state, 0x040,
+				    mdp5_kms->mmio + 0x01000, "ctl0");
+	msm_disp_snapshot_add_block(disp_state, 0x140,
+				    mdp5_kms->mmio + 0x14000, "rgb0");
+	msm_disp_snapshot_add_block(disp_state, 0x140,
+				    mdp5_kms->mmio + 0x24000, "dma0");
+	msm_disp_snapshot_add_block(disp_state, 0x120,
+				    mdp5_kms->mmio + 0x44000, "lm0");
+	msm_disp_snapshot_add_block(disp_state, 0x080,
+				    mdp5_kms->mmio + 0x54000, "dspp0");
+	msm_disp_snapshot_add_block(disp_state, 0x0e0,
+				    mdp5_kms->mmio + 0x70000, "pp0");
+	msm_disp_snapshot_add_block(disp_state, 0x0e0,
+				    mdp5_kms->mmio + 0x72000, "pp_slave");
+
+	vbif = ioremap(0x01ab0000, 0x1000);
+	if (vbif) {
+		msm_disp_snapshot_add_block(disp_state, 0x220, vbif, "vbif");
+		iounmap(vbif);
+	}
+
+	pm_runtime_put_sync(&mdp5_kms->pdev->dev);
+}
 
 static int mdp5_hw_init(struct msm_kms *kms)
 {
@@ -54,6 +141,8 @@ static int mdp5_hw_init(struct msm_kms *kms)
 	spin_lock_irqsave(&mdp5_kms->resource_lock, flags);
 	mdp5_write(mdp5_kms, REG_MDP5_DISP_INTF_SEL, 0);
 	spin_unlock_irqrestore(&mdp5_kms->resource_lock, flags);
+
+	mdp5_program_msm8976_qos(mdp5_kms);
 
 	mdp5_ctlm_hw_reset(mdp5_kms->ctlm);
 
@@ -225,6 +314,7 @@ static const struct mdp_kms_funcs kms_funcs = {
 		.prepare_commit  = mdp5_prepare_commit,
 		.wait_flush      = mdp5_wait_flush,
 		.complete_commit = mdp5_complete_commit,
+		.snapshot        = mdp5_kms_snapshot,
 		.destroy         = mdp5_kms_destroy,
 	},
 	.set_irqmask         = mdp5_set_irqmask,
@@ -233,6 +323,24 @@ static const struct mdp_kms_funcs kms_funcs = {
 static int mdp5_disable(struct mdp5_kms *mdp5_kms)
 {
 	DBG("");
+
+	if (mdp5_kms->enable_count == 1 && mdp5_kms->base.base.irq_requested) {
+		/*
+		 * Disable and drain the MDP5 IRQ, then mask and clear all
+		 * hardware interrupt sources while clocks are still on.
+		 * Leaving any enabled status bit latched after enable_count
+		 * drops to 0 causes mdp5_irq() to return IRQ_NONE while
+		 * MDSS_HW_INTR_STATUS BIT(0) stays high -> "irq 97: nobody
+		 * cared" -> infinite CPU0 hardirq lockup in msm_mdss_irq().
+		 */
+		if (!mdp5_kms->irq_disabled) {
+			disable_irq(mdp5_kms->base.base.irq);
+			mdp5_kms->irq_disabled = true;
+		}
+		mdp5_write(mdp5_kms, REG_MDP5_INTR_EN, 0);
+		mdp5_write(mdp5_kms, REG_MDP5_INTR_CLEAR, 0xffffffff);
+		(void)mdp5_read(mdp5_kms, REG_MDP5_INTR_EN);
+	}
 
 	mdp5_kms->enable_count--;
 	WARN_ON(mdp5_kms->enable_count < 0);
@@ -251,14 +359,26 @@ static int mdp5_enable(struct mdp5_kms *mdp5_kms)
 {
 	DBG("");
 
-	mdp5_kms->enable_count++;
-
 	clk_prepare_enable(mdp5_kms->ahb_clk);
 	clk_prepare_enable(mdp5_kms->axi_clk);
 	clk_prepare_enable(mdp5_kms->core_clk);
 	clk_prepare_enable(mdp5_kms->lut_clk);
 	clk_prepare_enable(mdp5_kms->tbu_clk);
 	clk_prepare_enable(mdp5_kms->tbu_rt_clk);
+
+	mdp5_kms->enable_count++;
+
+	/* Re-apply MSM8976 MDP5 & VBIF QoS after MDSS_GDSC power-collapse */
+	mdp5_program_msm8976_qos(mdp5_kms);
+
+	if (mdp5_kms->enable_count == 1 && mdp5_kms->base.base.irq_requested) {
+		mdp5_write(mdp5_kms, REG_MDP5_INTR_CLEAR, 0xffffffff);
+		mdp_irq_update(&mdp5_kms->base);
+		if (mdp5_kms->irq_disabled) {
+			mdp5_kms->irq_disabled = false;
+			enable_irq(mdp5_kms->base.base.irq);
+		}
+	}
 
 	return 0;
 }
@@ -344,6 +464,40 @@ static int modeset_init_intf(struct mdp5_kms *mdp5_kms,
 
 		if (!priv->kms->dsi[dsi_id])
 			break;
+
+		if (msm_dsi_is_bonded_dsi(priv->kms->dsi[dsi_id]) &&
+		    !msm_dsi_is_master_dsi(priv->kms->dsi[dsi_id])) {
+			/*
+			 * Slave link of a bonded dual-DSI pair: initialize its
+			 * DSI host, but do not allocate a separate encoder/CTL.
+			 */
+			ret = msm_dsi_modeset_init(priv->kms->dsi[dsi_id], dev, NULL);
+			break;
+		}
+
+		if (msm_dsi_is_bonded_dsi(priv->kms->dsi[dsi_id]) &&
+		    msm_dsi_is_master_dsi(priv->kms->dsi[dsi_id]) &&
+		    hw_cfg->pp.count >= 3) {
+			unsigned int disp_lms = 0, j;
+
+			for (j = 0; j < hw_cfg->lm.count; j++) {
+				if (hw_cfg->lm.instances[j].caps & MDP_LM_CAP_DISPLAY)
+					disp_lms++;
+			}
+			/*
+			 * Single display LM (e.g. MSM8976) driving bonded dual-DSI
+			 * uses PingPong Destination Split (PPB0 + PP_SLAVE) to split
+			 * LM0/PP0 output across INTF1 and INTF2.
+			 */
+			if (disp_lms == 1 && (intf->num + 1) < MDP5_INTF_NUM_MAX &&
+			    hw_cfg->intf.connect[intf->num + 1] == INTF_DSI) {
+				intf->slave_num = intf->num + 1;
+				intf->slave_pp = hw_cfg->pp.count - 1;
+				DRM_DEV_INFO(dev->dev,
+					     "MDP5 PP-split enabled: master INTF%d -> slave INTF%d (slave PP%d)\n",
+					     intf->num, intf->slave_num, intf->slave_pp);
+			}
+		}
 
 		ctl = mdp5_ctlm_request(ctlm, intf->num);
 		if (!ctl) {
@@ -689,6 +843,8 @@ static int interface_init(struct mdp5_kms *mdp5_kms)
 		}
 
 		intf->num = i;
+		intf->slave_num = 0;
+		intf->slave_pp = -1;
 		intf->type = intf_types[i];
 		intf->mode = MDP5_INTF_MODE_NONE;
 		intf->idx = mdp5_kms->num_intfs;
@@ -733,8 +889,9 @@ static int mdp5_init(struct platform_device *pdev, struct drm_device *dev)
 	config = mdp5_cfg_get_config(mdp5_kms->cfg);
 	mdp5_kms->caps = config->hw->mdp.caps;
 
-	/* TODO: compute core clock rate at runtime */
-	clk_set_rate(mdp5_kms->core_clk, config->hw->max_clk);
+	/* Vote both core clock and VDD_CX OPP corner (required for 360 MHz TURBO) */
+	if (dev_pm_opp_set_rate(&pdev->dev, config->hw->max_clk))
+		clk_set_rate(mdp5_kms->core_clk, config->hw->max_clk);
 
 	/*
 	 * Some chipsets have a Shared Memory Pool (SMP), while others
@@ -795,10 +952,10 @@ static int mdp5_setup_interconnect(struct platform_device *pdev)
 		return 0;
 	}
 
-	icc_set_bw(path0, 0, MBps_to_icc(6400));
+	icc_set_bw(path0, MBps_to_icc(3200), MBps_to_icc(6400));
 
 	if (!IS_ERR_OR_NULL(path1))
-		icc_set_bw(path1, 0, MBps_to_icc(6400));
+		icc_set_bw(path1, MBps_to_icc(3200), MBps_to_icc(6400));
 	if (!IS_ERR_OR_NULL(path_rot))
 		icc_set_bw(path_rot, 0, MBps_to_icc(6400));
 
@@ -824,6 +981,13 @@ static int mdp5_dev_probe(struct platform_device *pdev)
 		return ret;
 
 	mdp5_kms->pdev = pdev;
+
+	ret = devm_pm_opp_set_clkname(&pdev->dev, "core");
+	if (ret)
+		return ret;
+	ret = devm_pm_opp_of_add_table(&pdev->dev);
+	if (ret && ret != -ENODEV)
+		return dev_err_probe(&pdev->dev, ret, "invalid OPP table\n");
 
 	spin_lock_init(&mdp5_kms->resource_lock);
 

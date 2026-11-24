@@ -126,7 +126,7 @@ uint32_t mdp5_smp_calculate(struct mdp5_smp *smp,
 	nplanes = info->num_planes;
 	hsub = info->hsub;
 
-	/* different if BWC (compressed framebuffer?) enabled: */
+	/* Match stock 3.10: 2 lines per client (10x 10KB SMP blocks on MSM8976) */
 	nlines = 2;
 
 	/* Newer MDPs have split/packing logic, which fetches sub-sampled
@@ -187,6 +187,7 @@ int mdp5_smp_assign(struct mdp5_smp *smp, struct mdp5_smp_state *state,
 	}
 
 	state->assigned |= (1 << pipe);
+	state->released &= ~(1 << pipe);
 
 	return 0;
 }
@@ -314,10 +315,40 @@ void mdp5_smp_prepare_commit(struct mdp5_smp *smp, struct mdp5_smp_state *state)
 void mdp5_smp_complete_commit(struct mdp5_smp *smp, struct mdp5_smp_state *state)
 {
 	enum mdp5_pipe pipe;
+	int cnt = smp->blk_cnt;
+	bool released_any = false;
+	int blk;
 
 	for_each_set_bit(pipe, &state->released, sizeof(state->released) * 8) {
 		DBG("release %s", pipe2name(pipe));
 		set_fifo_thresholds(smp, pipe, 0);
+		released_any = true;
+	}
+
+	if (released_any) {
+		for (blk = 0; blk < cnt; blk++) {
+			if (!test_bit(blk, state->state)) {
+				int idx = blk / 3;
+				int fld = blk % 3;
+				u32 val = smp->alloc_w[idx];
+
+				switch (fld) {
+				case 0:
+					val &= ~MDP5_SMP_ALLOC_W_REG_CLIENT0__MASK;
+					break;
+				case 1:
+					val &= ~MDP5_SMP_ALLOC_W_REG_CLIENT1__MASK;
+					break;
+				case 2:
+					val &= ~MDP5_SMP_ALLOC_W_REG_CLIENT2__MASK;
+					break;
+				}
+
+				smp->alloc_w[idx] = val;
+				smp->alloc_r[idx] = val;
+			}
+		}
+		write_smp_alloc_regs(smp);
 	}
 
 	write_smp_fifo_regs(smp);

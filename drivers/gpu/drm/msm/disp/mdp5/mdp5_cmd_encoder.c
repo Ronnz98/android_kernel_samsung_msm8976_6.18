@@ -3,6 +3,7 @@
  * Copyright (c) 2015, The Linux Foundation. All rights reserved.
  */
 
+#include <linux/delay.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_probe_helper.h>
 
@@ -16,11 +17,32 @@ static struct mdp5_kms *get_kms(struct drm_encoder *encoder)
 	return to_mdp5_kms(to_mdp_kms(priv->kms));
 }
 
+static void pingpong_tearcheck_program(struct mdp5_kms *mdp5_kms, int pp_id,
+				       struct drm_display_mode *mode, u32 cfg)
+{
+	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_CONFIG_VSYNC(pp_id), cfg);
+	mdp5_write(mdp5_kms,
+		REG_MDP5_PP_SYNC_CONFIG_HEIGHT(pp_id), 0xfff0);
+
+	mdp5_write(mdp5_kms,
+		REG_MDP5_PP_VSYNC_INIT_VAL(pp_id), mode->vdisplay);
+	mdp5_write(mdp5_kms, REG_MDP5_PP_RD_PTR_IRQ(pp_id), mode->vdisplay + 1);
+	mdp5_write(mdp5_kms, REG_MDP5_PP_START_POS(pp_id), mode->vdisplay);
+	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_THRESH(pp_id),
+			MDP5_PP_SYNC_THRESH_START(4) |
+			MDP5_PP_SYNC_THRESH_CONTINUE(4));
+	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_WRCOUNT(pp_id),
+			mode->vdisplay + 4 + 1);
+	mdp5_write(mdp5_kms, REG_MDP5_PP_AUTOREFRESH_CONFIG(pp_id), 0x0);
+}
+
 #define VSYNC_CLK_RATE 19200000
 static int pingpong_tearcheck_setup(struct drm_encoder *encoder,
 				    struct drm_display_mode *mode)
 {
 	struct mdp5_kms *mdp5_kms = get_kms(encoder);
+	struct mdp5_encoder *mdp5_cmd_enc = to_mdp5_encoder(encoder);
+	struct mdp5_interface *intf = mdp5_cmd_enc->intf;
 	struct device *dev = encoder->dev->dev;
 	u32 total_lines, vclks_line, cfg;
 	long vsync_clk_speed;
@@ -51,25 +73,9 @@ static int pingpong_tearcheck_setup(struct drm_encoder *encoder,
 		| MDP5_PP_SYNC_CONFIG_VSYNC_IN_EN;
 	cfg |= MDP5_PP_SYNC_CONFIG_VSYNC_COUNT(vclks_line);
 
-	/*
-	 * Tearcheck emits a blanking signal every vclks_line * vtotal * 2 ticks on
-	 * the vsync_clk equating to roughly half the desired panel refresh rate.
-	 * This is only necessary as stability fallback if interrupts from the
-	 * panel arrive too late or not at all, but is currently used by default
-	 * because these panel interrupts are not wired up yet.
-	 */
-	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_CONFIG_VSYNC(pp_id), cfg);
-	mdp5_write(mdp5_kms,
-		REG_MDP5_PP_SYNC_CONFIG_HEIGHT(pp_id), (2 * mode->vtotal));
-
-	mdp5_write(mdp5_kms,
-		REG_MDP5_PP_VSYNC_INIT_VAL(pp_id), mode->vdisplay);
-	mdp5_write(mdp5_kms, REG_MDP5_PP_RD_PTR_IRQ(pp_id), mode->vdisplay + 1);
-	mdp5_write(mdp5_kms, REG_MDP5_PP_START_POS(pp_id), mode->vdisplay);
-	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_THRESH(pp_id),
-			MDP5_PP_SYNC_THRESH_START(4) |
-			MDP5_PP_SYNC_THRESH_CONTINUE(4));
-	mdp5_write(mdp5_kms, REG_MDP5_PP_AUTOREFRESH_CONFIG(pp_id), 0x0);
+	pingpong_tearcheck_program(mdp5_kms, pp_id, mode, cfg);
+	if (intf->slave_pp >= 0)
+		pingpong_tearcheck_program(mdp5_kms, intf->slave_pp, mode, cfg);
 
 	return 0;
 }
@@ -77,6 +83,8 @@ static int pingpong_tearcheck_setup(struct drm_encoder *encoder,
 static int pingpong_tearcheck_enable(struct drm_encoder *encoder)
 {
 	struct mdp5_kms *mdp5_kms = get_kms(encoder);
+	struct mdp5_encoder *mdp5_cmd_enc = to_mdp5_encoder(encoder);
+	struct mdp5_interface *intf = mdp5_cmd_enc->intf;
 	struct mdp5_hw_mixer *mixer = mdp5_crtc_get_mixer(encoder->crtc);
 	int pp_id = mixer->pp;
 	int ret;
@@ -96,6 +104,8 @@ static int pingpong_tearcheck_enable(struct drm_encoder *encoder)
 	}
 
 	mdp5_write(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(pp_id), 1);
+	if (intf->slave_pp >= 0)
+		mdp5_write(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(intf->slave_pp), 1);
 
 	return 0;
 }
@@ -103,10 +113,14 @@ static int pingpong_tearcheck_enable(struct drm_encoder *encoder)
 static void pingpong_tearcheck_disable(struct drm_encoder *encoder)
 {
 	struct mdp5_kms *mdp5_kms = get_kms(encoder);
+	struct mdp5_encoder *mdp5_cmd_enc = to_mdp5_encoder(encoder);
+	struct mdp5_interface *intf = mdp5_cmd_enc->intf;
 	struct mdp5_hw_mixer *mixer = mdp5_crtc_get_mixer(encoder->crtc);
 	int pp_id = mixer->pp;
 
 	mdp5_write(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(pp_id), 0);
+	if (intf->slave_pp >= 0)
+		mdp5_write(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(intf->slave_pp), 0);
 	clk_disable_unprepare(mdp5_kms->vsync_clk);
 }
 
@@ -149,8 +163,31 @@ void mdp5_cmd_encoder_enable(struct drm_encoder *encoder)
 	if (WARN_ON(mdp5_cmd_enc->enabled))
 		return;
 
+	/*
+	 * Enable DSI CMD_MODE_EN on master+slave right after panel->prepare()
+	 * and before enabling MDP tearcheck / CTL_START (DRM calls
+	 * encoder->enable before bridge->enable).
+	 */
+	msm_dsi_manager_enable_host();
+
+	/*
+	 * Restore DISP_INTF_SEL, PP-split (SPLIT_DPL_EN/PPB0), and CTL_OP
+	 * on re-enable even when mode_set() was not re-invoked.
+	 */
+	mdp5_ctl_set_pipeline(ctl, pipeline);
+
+	if (encoder->crtc && encoder->crtc->state)
+		pingpong_tearcheck_setup(encoder, &encoder->crtc->state->adjusted_mode);
+
 	if (pingpong_tearcheck_enable(encoder))
 		return;
+
+	/*
+	 * Stock 3.10 mdss_mdp_intf_cmd.c:942-945 (QC Case #02445981):
+	 * wait for the first TE pulse to synchronize MDP tearcheck rdptr
+	 * before triggering the first frame transfer.
+	 */
+	msleep(20);
 
 	mdp5_ctl_commit(ctl, pipeline, mdp_ctl_flush_mask_encoder(intf), true);
 

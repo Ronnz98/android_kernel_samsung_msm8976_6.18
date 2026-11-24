@@ -67,6 +67,7 @@ struct mdp5_kms {
 	struct mdp_irq error_handler;
 
 	int enable_count;
+	bool irq_disabled;
 };
 #define to_mdp5_kms(x) container_of(x, struct mdp5_kms, base)
 
@@ -153,6 +154,8 @@ enum mdp5_intf_mode {
 struct mdp5_interface {
 	int idx;
 	int num; /* display interface number */
+	int slave_num; /* >0 when pingpong destination split drives a slave INTF */
+	int slave_pp; /* slave pingpong index for destination split, -1 if unused */
 	enum mdp5_intf_type type;
 	enum mdp5_intf_mode mode;
 };
@@ -209,6 +212,9 @@ static inline const char *pipe2name(enum mdp5_pipe pipe)
 static inline int pipe2nclients(enum mdp5_pipe pipe)
 {
 	switch (pipe) {
+	case SSPP_CURSOR0:
+	case SSPP_CURSOR1:
+		return 0;
 	case SSPP_RGB0:
 	case SSPP_RGB1:
 	case SSPP_RGB2:

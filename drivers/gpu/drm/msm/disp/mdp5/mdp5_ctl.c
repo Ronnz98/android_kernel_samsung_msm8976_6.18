@@ -3,6 +3,7 @@
  * Copyright (c) 2014-2015 The Linux Foundation. All rights reserved.
  */
 
+#include <linux/delay.h>
 #include <linux/string_choices.h>
 #include "mdp5_kms.h"
 #include "mdp5_ctl.h"
@@ -98,6 +99,38 @@ u32 ctl_read(struct mdp5_ctl *ctl, u32 reg)
 	return mdp5_read(mdp5_kms, reg);
 }
 
+#define MDP5_SPLIT_DISPLAY_EN			0x002f4
+#define MDP5_SPLIT_DISPLAY_UPPER_PIPE_CTRL	0x002f8
+#define MDP5_SPLIT_DISPLAY_LOWER_PIPE_CTRL	0x003f0
+#define MDP5_PPB0_CNTL				0x00420
+#define MDP5_PPB0_CONFIG			0x00424
+#define REG_MDP5_CTL_SW_RESET(i0)		(0x00000030 + __offset_CTL(i0))
+
+static void set_intf_sel_field(u32 *intf_sel, int num, enum mdp5_intf_type type)
+{
+	switch (num) {
+	case 0:
+		*intf_sel &= ~MDP5_DISP_INTF_SEL_INTF0__MASK;
+		*intf_sel |= MDP5_DISP_INTF_SEL_INTF0(type);
+		break;
+	case 1:
+		*intf_sel &= ~MDP5_DISP_INTF_SEL_INTF1__MASK;
+		*intf_sel |= MDP5_DISP_INTF_SEL_INTF1(type);
+		break;
+	case 2:
+		*intf_sel &= ~MDP5_DISP_INTF_SEL_INTF2__MASK;
+		*intf_sel |= MDP5_DISP_INTF_SEL_INTF2(type);
+		break;
+	case 3:
+		*intf_sel &= ~MDP5_DISP_INTF_SEL_INTF3__MASK;
+		*intf_sel |= MDP5_DISP_INTF_SEL_INTF3(type);
+		break;
+	default:
+		BUG();
+		break;
+	}
+}
+
 static void set_display_intf(struct mdp5_kms *mdp5_kms,
 		struct mdp5_interface *intf)
 {
@@ -107,30 +140,54 @@ static void set_display_intf(struct mdp5_kms *mdp5_kms,
 	spin_lock_irqsave(&mdp5_kms->resource_lock, flags);
 	intf_sel = mdp5_read(mdp5_kms, REG_MDP5_DISP_INTF_SEL);
 
-	switch (intf->num) {
-	case 0:
-		intf_sel &= ~MDP5_DISP_INTF_SEL_INTF0__MASK;
-		intf_sel |= MDP5_DISP_INTF_SEL_INTF0(intf->type);
-		break;
-	case 1:
-		intf_sel &= ~MDP5_DISP_INTF_SEL_INTF1__MASK;
-		intf_sel |= MDP5_DISP_INTF_SEL_INTF1(intf->type);
-		break;
-	case 2:
-		intf_sel &= ~MDP5_DISP_INTF_SEL_INTF2__MASK;
-		intf_sel |= MDP5_DISP_INTF_SEL_INTF2(intf->type);
-		break;
-	case 3:
-		intf_sel &= ~MDP5_DISP_INTF_SEL_INTF3__MASK;
-		intf_sel |= MDP5_DISP_INTF_SEL_INTF3(intf->type);
-		break;
-	default:
-		BUG();
-		break;
-	}
+	set_intf_sel_field(&intf_sel, intf->num, intf->type);
+	if (intf->slave_num > 0)
+		set_intf_sel_field(&intf_sel, intf->slave_num, intf->type);
 
 	mdp5_write(mdp5_kms, REG_MDP5_DISP_INTF_SEL, intf_sel);
 	spin_unlock_irqrestore(&mdp5_kms->resource_lock, flags);
+}
+
+static void set_pp_split_display(struct mdp5_kms *mdp5_kms,
+		struct mdp5_interface *intf, bool enable)
+{
+	u32 upper = 0, lower = 0, cfg = 0, cntl = 0;
+
+	if (intf->slave_num <= 0)
+		return;
+
+	if (enable) {
+		if (intf->mode == MDP5_INTF_DSI_MODE_COMMAND) {
+			/*
+			 * Command-mode pingpong split: SW trigger (BIT 1),
+			 * SMART_PANEL_FREE_RUN (BIT 2), master INTF selection.
+			 */
+			lower |= BIT(1) | BIT(2);
+			if (intf->num == 1)
+				lower |= BIT(8);
+			else
+				lower |= BIT(4);
+			upper = lower;
+		} else {
+			if (intf->num == 1) {
+				lower |= BIT(8);
+				upper |= BIT(4);
+			} else {
+				lower |= BIT(4);
+				upper |= BIT(8);
+			}
+		}
+		/* PPB0_CONFIG: slave INTF (1-based: INTF0 + slave_num) + horizontal split */
+		cfg = ((INTF0 + intf->slave_num) << 20) | BIT(16);
+		/* PPB0_CNTL: enable destination split */
+		cntl = BIT(5);
+	}
+
+	mdp5_write(mdp5_kms, MDP5_SPLIT_DISPLAY_UPPER_PIPE_CTRL, upper);
+	mdp5_write(mdp5_kms, MDP5_SPLIT_DISPLAY_LOWER_PIPE_CTRL, lower);
+	mdp5_write(mdp5_kms, MDP5_SPLIT_DISPLAY_EN, enable ? 1 : 0);
+	mdp5_write(mdp5_kms, MDP5_PPB0_CONFIG, cfg);
+	mdp5_write(mdp5_kms, MDP5_PPB0_CNTL, cntl);
 }
 
 static void set_ctl_op(struct mdp5_ctl *ctl, struct mdp5_pipeline *pipeline)
@@ -172,8 +229,10 @@ int mdp5_ctl_set_pipeline(struct mdp5_ctl *ctl, struct mdp5_pipeline *pipeline)
 	struct mdp5_interface *intf = pipeline->intf;
 
 	/* Virtual interfaces need not set a display intf (e.g.: Writeback) */
-	if (!mdp5_cfg_intf_is_virtual(intf->type))
+	if (!mdp5_cfg_intf_is_virtual(intf->type)) {
 		set_display_intf(mdp5_kms, intf);
+		set_pp_split_display(mdp5_kms, intf, true);
+	}
 
 	set_ctl_op(ctl, pipeline);
 
@@ -235,6 +294,9 @@ int mdp5_ctl_set_encoder_state(struct mdp5_ctl *ctl,
 
 	ctl->encoder_enabled = enabled;
 	DBG("intf_%d: %s", intf->num, str_on_off(enabled));
+
+	if (!enabled && intf->slave_num > 0)
+		set_pp_split_display(get_kms(ctl->ctlm), intf, false);
 
 	if (start_signal_needed(ctl, pipeline)) {
 		send_start_signal(ctl);
@@ -415,18 +477,35 @@ int mdp5_ctl_blend(struct mdp5_ctl *ctl, struct mdp5_pipeline *pipeline,
 	return 0;
 }
 
-u32 mdp_ctl_flush_mask_encoder(struct mdp5_interface *intf)
+static u32 mdp_ctl_flush_mask_intf_num(int num)
 {
-	if (intf->type == INTF_WB)
-		return MDP5_CTL_FLUSH_WB;
-
-	switch (intf->num) {
+	switch (num) {
 	case 0: return MDP5_CTL_FLUSH_TIMING_0;
 	case 1: return MDP5_CTL_FLUSH_TIMING_1;
 	case 2: return MDP5_CTL_FLUSH_TIMING_2;
 	case 3: return MDP5_CTL_FLUSH_TIMING_3;
 	default: return 0;
 	}
+}
+
+u32 mdp_ctl_flush_mask_encoder(struct mdp5_interface *intf)
+{
+	u32 mask;
+
+	if (intf->type == INTF_WB)
+		return MDP5_CTL_FLUSH_WB;
+
+	/*
+	 * Command-mode DSI does not use the video timing engine; flushing
+	 * TIMING_x leaves CTL_FLUSH permanently stuck (e.g. 0x40000000).
+	 */
+	if (intf->mode == MDP5_INTF_DSI_MODE_COMMAND)
+		return 0;
+
+	mask = mdp_ctl_flush_mask_intf_num(intf->num);
+	if (intf->slave_num > 0)
+		mask |= mdp_ctl_flush_mask_intf_num(intf->slave_num);
+	return mask;
 }
 
 u32 mdp_ctl_flush_mask_cursor(int cursor_id)
@@ -581,6 +660,37 @@ u32 mdp5_ctl_commit(struct mdp5_ctl *ctl,
 u32 mdp5_ctl_get_commit_status(struct mdp5_ctl *ctl)
 {
 	return ctl_read(ctl, REG_MDP5_CTL_FLUSH(ctl->id));
+}
+
+int mdp5_ctl_reset(struct mdp5_ctl *ctl)
+{
+	struct mdp5_ctl_manager *ctl_mgr;
+	unsigned long flags;
+	u32 status;
+	int cnt = 40;
+
+	if (WARN_ON(!ctl))
+		return -EINVAL;
+
+	ctl_mgr = ctl->ctlm;
+
+	spin_lock_irqsave(&ctl->hw_lock, flags);
+	ctl_write(ctl, REG_MDP5_CTL_SW_RESET(ctl->id), 1);
+	spin_unlock_irqrestore(&ctl->hw_lock, flags);
+
+	/* Hardware takes ~30 us to reset the CTL path; poll up to ~2 ms */
+	do {
+		usleep_range(30, 50);
+		status = ctl_read(ctl, REG_MDP5_CTL_SW_RESET(ctl->id)) & 0x1;
+	} while (status && --cnt > 0);
+
+	if (status) {
+		DRM_DEV_ERROR(ctl_mgr->dev->dev, "ctl%u sw_reset timed out\n",
+			      ctl->id);
+		return -ETIMEDOUT;
+	}
+
+	return 0;
 }
 
 int mdp5_ctl_get_ctl_id(struct mdp5_ctl *ctl)
