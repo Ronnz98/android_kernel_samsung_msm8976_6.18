@@ -25,6 +25,7 @@ struct msm_dsi_manager {
 
 	bool is_bonded_dsi;
 	bool is_sync_needed;
+	bool host_enabled;
 	int master_dsi_link_id;
 };
 
@@ -258,24 +259,112 @@ phy_en_fail:
 	return ret;
 }
 
-static void dsi_mgr_bridge_power_off(struct drm_bridge *bridge)
+static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge)
 {
 	int id = dsi_mgr_bridge_get_id(bridge);
 	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
-	struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
-	struct mipi_dsi_host *host = msm_dsi->host;
 	bool is_bonded_dsi = IS_BONDED_DSI();
+	int ret;
 
-	msm_dsi_host_disable_irq(host);
-	if (is_bonded_dsi && msm_dsi1) {
-		msm_dsi_host_disable_irq(msm_dsi1->host);
-		msm_dsi_host_power_off(msm_dsi1->host);
+	DBG("id=%d", id);
+
+	/* Do nothing with the host if it is slave-DSI in case of bonded DSI */
+	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
+		return;
+
+	/*
+	 * Power on PHYs and DSI hosts into LP11 (DSI_CTRL = 0x1f1, without
+	 * CMD_MODE_EN / VID_MODE_EN yet) so panels requiring LP11 reset init
+	 * run panel->prepare() in pure LP11 before dsi_mgr_bridge_enable().
+	 */
+	ret = dsi_mgr_bridge_power_on(bridge);
+	if (ret) {
+		dev_err(&msm_dsi->pdev->dev, "Power on failed: %d\n", ret);
+		return;
 	}
-	msm_dsi_host_power_off(host);
-	dsi_mgr_phy_disable(id);
 }
 
-static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge)
+static void dsi_mgr_enable_host(int id)
+{
+	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
+	struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
+	struct mipi_dsi_host *host;
+	bool is_bonded_dsi = IS_BONDED_DSI();
+	int ret;
+
+	if (!msm_dsi || msm_dsim_glb.host_enabled)
+		return;
+
+	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
+		return;
+
+	host = msm_dsi->host;
+
+	msm_dsi_host_force_clk_hs(host);
+	if (is_bonded_dsi && msm_dsi1)
+		msm_dsi_host_force_clk_hs(msm_dsi1->host);
+
+	ret = msm_dsi_host_enable(host);
+	if (ret) {
+		pr_err("%s: enable host %d failed, %d\n", __func__, id, ret);
+		return;
+	}
+
+	if (is_bonded_dsi && msm_dsi1) {
+		ret = msm_dsi_host_enable(msm_dsi1->host);
+		if (ret) {
+			pr_err("%s: enable host1 failed, %d\n", __func__, ret);
+			msm_dsi_host_disable(host);
+			return;
+		}
+	}
+
+	msm_dsim_glb.host_enabled = true;
+}
+
+void msm_dsi_manager_enable_host(void)
+{
+	int id = IS_BONDED_DSI() ? msm_dsim_glb.master_dsi_link_id : DSI_0;
+
+	dsi_mgr_enable_host(id);
+}
+
+bool msm_dsi_manager_sw_reset_bonded(void)
+{
+	static DEFINE_MUTEX(bonded_reset_lock);
+	static ktime_t last_reset_time;
+	struct msm_dsi *msm_dsi0, *msm_dsi1;
+	ktime_t now;
+
+	if (!IS_BONDED_DSI())
+		return false;
+
+	msm_dsi0 = dsi_mgr_get_dsi(DSI_0);
+	msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
+	if (!msm_dsi0 || !msm_dsi1)
+		return false;
+
+	mutex_lock(&bonded_reset_lock);
+	now = ktime_get();
+	/* Coalesce simultaneous DSI0+DSI1 error workers into one synced reset */
+	if (ktime_us_delta(now, last_reset_time) > 2000) {
+		msm_dsi_host_sw_reset(msm_dsi0->host);
+		msm_dsi_host_sw_reset(msm_dsi1->host);
+		last_reset_time = ktime_get();
+	}
+	mutex_unlock(&bonded_reset_lock);
+	return true;
+}
+
+static void dsi_mgr_bridge_enable(struct drm_bridge *bridge)
+{
+	int id = dsi_mgr_bridge_get_id(bridge);
+
+	DBG("id=%d", id);
+	dsi_mgr_enable_host(id);
+}
+
+static void dsi_mgr_bridge_disable(struct drm_bridge *bridge)
 {
 	int id = dsi_mgr_bridge_get_id(bridge);
 	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
@@ -286,36 +375,29 @@ static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge)
 
 	DBG("id=%d", id);
 
-	/* Do nothing with the host if it is slave-DSI in case of bonded DSI */
 	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
 		return;
 
-	ret = dsi_mgr_bridge_power_on(bridge);
-	if (ret) {
-		dev_err(&msm_dsi->pdev->dev, "Power on failed: %d\n", ret);
-		return;
-	}
+	if (msm_dsim_glb.host_enabled) {
+		ret = msm_dsi_host_disable(host);
+		if (ret)
+			pr_err("%s: host %d disable failed, %d\n", __func__, id, ret);
 
-	ret = msm_dsi_host_enable(host);
-	if (ret) {
-		pr_err("%s: enable host %d failed, %d\n", __func__, id, ret);
-		goto host_en_fail;
-	}
-
-	if (is_bonded_dsi && msm_dsi1) {
-		ret = msm_dsi_host_enable(msm_dsi1->host);
-		if (ret) {
-			pr_err("%s: enable host1 failed, %d\n", __func__, ret);
-			goto host1_en_fail;
+		if (is_bonded_dsi && msm_dsi1) {
+			ret = msm_dsi_host_disable(msm_dsi1->host);
+			if (ret)
+				pr_err("%s: host1 disable failed, %d\n", __func__, ret);
 		}
+		msm_dsim_glb.host_enabled = false;
 	}
 
-	return;
-
-host1_en_fail:
-	msm_dsi_host_disable(host);
-host_en_fail:
-	dsi_mgr_bridge_power_off(bridge);
+	/*
+	 * Drop forced HS clock before panel->unprepare() powers down the panel,
+	 * matching stock 3.10 mdss_dsi_off() ordering.
+	 */
+	msm_dsi_host_clear_clk_hs(host);
+	if (is_bonded_dsi && msm_dsi1)
+		msm_dsi_host_clear_clk_hs(msm_dsi1->host);
 }
 
 void msm_dsi_manager_tpg_enable(void)
@@ -350,14 +432,17 @@ static void dsi_mgr_bridge_post_disable(struct drm_bridge *bridge)
 	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
 		goto disable_phy;
 
-	ret = msm_dsi_host_disable(host);
-	if (ret)
-		pr_err("%s: host %d disable failed, %d\n", __func__, id, ret);
-
-	if (is_bonded_dsi && msm_dsi1) {
-		ret = msm_dsi_host_disable(msm_dsi1->host);
+	if (msm_dsim_glb.host_enabled) {
+		ret = msm_dsi_host_disable(host);
 		if (ret)
-			pr_err("%s: host1 disable failed, %d\n", __func__, ret);
+			pr_err("%s: host %d disable failed, %d\n", __func__, id, ret);
+
+		if (is_bonded_dsi && msm_dsi1) {
+			ret = msm_dsi_host_disable(msm_dsi1->host);
+			if (ret)
+				pr_err("%s: host1 disable failed, %d\n", __func__, ret);
+		}
+		msm_dsim_glb.host_enabled = false;
 	}
 
 	msm_dsi_host_disable_irq(host);
@@ -447,6 +532,8 @@ static int dsi_mgr_bridge_attach(struct drm_bridge *bridge,
 static const struct drm_bridge_funcs dsi_mgr_bridge_funcs = {
 	.attach = dsi_mgr_bridge_attach,
 	.pre_enable = dsi_mgr_bridge_pre_enable,
+	.enable = dsi_mgr_bridge_enable,
+	.disable = dsi_mgr_bridge_disable,
 	.post_disable = dsi_mgr_bridge_post_disable,
 	.mode_set = dsi_mgr_bridge_mode_set,
 	.mode_valid = dsi_mgr_bridge_mode_valid,
@@ -504,6 +591,28 @@ int msm_dsi_manager_cmd_xfer(int id, const struct mipi_dsi_msg *msg)
 	if (!msg->tx_buf || !msg->tx_len)
 		return 0;
 
+	/*
+	 * For panels requiring LP11 during reset + init_delay (e.g. MSM8976
+	 * ANA38401), force continuous HS clock on both links right before
+	 * the first DCS command transfer and let HS clock settle.
+	 */
+	{
+		bool forced = false;
+
+		if (IS_BONDED_DSI()) {
+			struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
+
+			if (msm_dsi0)
+				forced |= msm_dsi_host_force_clk_hs(msm_dsi0->host);
+			if (msm_dsi1)
+				forced |= msm_dsi_host_force_clk_hs(msm_dsi1->host);
+		} else {
+			forced |= msm_dsi_host_force_clk_hs(host);
+		}
+		if (forced)
+			usleep_range(2000, 3000);
+	}
+
 	/* In bonded master case, panel requires the same commands sent to
 	 * both DSI links. Host issues the command trigger to both links
 	 * when DSI_1 calls the cmd transfer function, no matter it happens
@@ -519,6 +628,11 @@ int msm_dsi_manager_cmd_xfer(int id, const struct mipi_dsi_msg *msg)
 				__func__, ret);
 			return ret;
 		}
+	} else if (IS_BONDED_DSI()) {
+		struct msm_dsi *other_dsi = dsi_mgr_get_other_dsi(id);
+
+		if (other_dsi && other_dsi->host)
+			msm_dsi_host_wait_mdp_idle(other_dsi->host);
 	}
 	ret = msm_dsi_host_xfer_prepare(host, msg);
 	if (ret) {

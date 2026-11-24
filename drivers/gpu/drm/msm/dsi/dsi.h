@@ -55,6 +55,7 @@ bool msm_dsi_manager_cmd_xfer_trigger(int id, u32 dma_base, u32 len);
 int msm_dsi_manager_register(struct msm_dsi *msm_dsi);
 void msm_dsi_manager_unregister(struct msm_dsi *msm_dsi);
 void msm_dsi_manager_tpg_enable(void);
+void msm_dsi_manager_enable_host(void);
 
 /* dsi host */
 struct msm_dsi_host;
@@ -69,6 +70,11 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 void msm_dsi_host_cmd_xfer_commit(struct mipi_dsi_host *host,
 					u32 dma_base, u32 len);
 int msm_dsi_host_enable(struct mipi_dsi_host *host);
+bool msm_dsi_host_force_clk_hs(struct mipi_dsi_host *host);
+void msm_dsi_host_clear_clk_hs(struct mipi_dsi_host *host);
+void msm_dsi_host_sw_reset(struct mipi_dsi_host *host);
+bool msm_dsi_manager_sw_reset_bonded(void);
+int msm_dsi_host_wait_mdp_idle(struct mipi_dsi_host *host);
 int msm_dsi_host_disable(struct mipi_dsi_host *host);
 void msm_dsi_host_enable_irq(struct mipi_dsi_host *host);
 void msm_dsi_host_disable_irq(struct mipi_dsi_host *host);

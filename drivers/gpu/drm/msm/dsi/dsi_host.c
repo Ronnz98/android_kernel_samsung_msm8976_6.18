@@ -8,6 +8,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/of_graph.h>
@@ -892,12 +893,29 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 	data = 0;
 	if (!(flags & MIPI_DSI_MODE_NO_EOT_PACKET))
 		data |= DSI_EOT_PACKET_CTRL_TX_EOT_APPEND;
+	if (cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	    cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2)
+		data |= DSI_EOT_PACKET_CTRL_RX_EOT_IGNORE;
 	dsi_write(msm_host, REG_DSI_EOT_PACKET_CTRL, data);
 
-	/* allow only ack-err-status to generate interrupt */
-	dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x13ff3fe0);
+	if (cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	    cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2) {
+		/* Stock 3.10 mdss_dsi_host.c:428-433 (MSM8976 DSI v1.4.2) */
+		dsi_write(msm_host, REG_DSI_HS_TIMER_CTRL, 0x3fd08);
+		dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x03f03fc0);
+	} else {
+		/* allow only ack-err-status to generate interrupt */
+		dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x13ff3fe0);
+	}
 
-	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 1);
+	/*
+	 * Clear stale bootloader interrupt masks/status (e.g. LK leaves
+	 * CMD_MDP_DONE/PLL_UNLOCK/DYNAMIC_REFRESH unmasked -> IRQ storm)
+	 * and enable only DSI_IRQ_MASK_ERROR (matching stock 3.10).
+	 */
+	dsi_write(msm_host, REG_DSI_INTR_CTRL,
+		  (dsi_read(msm_host, REG_DSI_INTR_CTRL) & 0x55555555) |
+		  DSI_IRQ_MASK_ERROR);
 
 	dsi_write(msm_host, REG_DSI_CLK_CTRL, DSI_CLK_CTRL_ENABLE_CLKS);
 
@@ -909,7 +927,10 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 	dsi_write(msm_host, REG_DSI_LANE_SWAP_CTRL,
 		  DSI_LANE_SWAP_CTRL_DLN_SWAP_SEL(msm_host->dlane_swap));
 
-	if (!(flags & MIPI_DSI_CLOCK_NON_CONTINUOUS)) {
+	if (!(flags & MIPI_DSI_CLOCK_NON_CONTINUOUS) &&
+	    !(cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	      cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2 &&
+	      !(flags & MIPI_DSI_MODE_VIDEO))) {
 		lane_ctrl = dsi_read(msm_host, REG_DSI_LANE_CTRL);
 
 		if (msm_dsi_phy_set_continuous_clock(phy, true))
@@ -1125,6 +1146,27 @@ static void dsi_timing_setup(struct msm_dsi_host *msm_host, bool is_bonded_dsi)
 		dsi_write(msm_host, REG_DSI_CMD_MDP_STREAM0_TOTAL,
 			DSI_CMD_MDP_STREAM0_TOTAL_H_TOTAL(hdisplay) |
 			DSI_CMD_MDP_STREAM0_TOTAL_V_TOTAL(mode->vdisplay));
+
+		if (msm_host->cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+		    msm_host->cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2) {
+			/*
+			 * Stock 3.10 mdss_dsi_host.c:1319-1341:
+			 * DSI_COMMAND_MODE_NULL_INSERTION_CTRL (hw 0x2b4 = 0x2b0 + shift)
+			 * prevents CMD_MDP and HS lane FIFO underflows in burst mode.
+			 */
+			dsi_write(msm_host, 0x2b0, (msm_host->channel << 1) | 0x1);
+
+			dsi_write(msm_host, REG_DSI_CMD_MDP_STREAM1_CTRL,
+				DSI_CMD_MDP_STREAM1_CTRL_WORD_COUNT(wc) |
+				DSI_CMD_MDP_STREAM1_CTRL_VIRTUAL_CHANNEL(
+						msm_host->channel) |
+				DSI_CMD_MDP_STREAM1_CTRL_DATA_TYPE(
+						MIPI_DSI_DCS_LONG_WRITE));
+
+			dsi_write(msm_host, REG_DSI_CMD_MDP_STREAM1_TOTAL,
+				DSI_CMD_MDP_STREAM1_TOTAL_H_TOTAL(hdisplay) |
+				DSI_CMD_MDP_STREAM1_TOTAL_V_TOTAL(mode->vdisplay));
+		}
 	}
 }
 
@@ -1148,7 +1190,15 @@ static void dsi_sw_reset(struct msm_dsi_host *msm_host)
 
 	/* dsi controller can only be reset while clocks are running */
 	dsi_write(msm_host, REG_DSI_RESET, 1);
-	msleep(DSI_RESET_TOGGLE_DELAY_MS); /* make sure reset happen */
+	if (msm_host->cfg_hnd &&
+	    msm_host->cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	    msm_host->cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2) {
+		/* Stock 3.10 mdss_dsi_host.c:508: instantaneous reset pulse */
+		wmb();
+		udelay(20);
+	} else {
+		msleep(DSI_RESET_TOGGLE_DELAY_MS); /* make sure reset happen */
+	}
 	dsi_write(msm_host, REG_DSI_RESET, 0);
 	wmb(); /* controller out of reset */
 
@@ -1175,7 +1225,11 @@ static void dsi_op_mode_config(struct msm_dsi_host *msm_host,
 			dsi_ctrl |= DSI_CTRL_VID_MODE_EN;
 		} else {		/* command mode */
 			dsi_ctrl |= DSI_CTRL_CMD_MODE_EN;
-			dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_MDP_DONE, 1);
+			/*
+			 * Do not enable unused DSI_IRQ_MASK_CMD_MDP_DONE in
+			 * command mode (dsi_host_irq has no handler for it;
+			 * leaving it enabled fires 120 wasted IRQs/s on dual-DSI).
+			 */
 		}
 		dsi_ctrl |= DSI_CTRL_ENABLE;
 	}
@@ -1369,6 +1423,9 @@ static int dsi_cmd_dma_add(struct msm_dsi_host *msm_host,
 	/* Append 0xff to the end */
 	if (packet.size < len)
 		memset(data + packet.size, 0xff, len - packet.size);
+
+	/* Ensure write-combined command payload reaches memory before DMA trigger */
+	mb();
 
 	if (cfg_hnd->ops->tx_buf_put)
 		cfg_hnd->ops->tx_buf_put(msm_host);
@@ -1568,18 +1625,113 @@ static int dsi_cmds2buf_tx(struct msm_dsi_host *msm_host,
 	return len;
 }
 
+static void dsi_clear_irq_error(struct msm_dsi_host *msm_host)
+{
+	u32 intr;
+	unsigned long flags;
+
+	spin_lock_irqsave(&msm_host->intr_lock, flags);
+	intr = dsi_read(msm_host, REG_DSI_INTR_CTRL);
+	intr = (intr & ~0x55555555) | DSI_IRQ_ERROR;
+	dsi_write(msm_host, REG_DSI_INTR_CTRL, intr);
+	spin_unlock_irqrestore(&msm_host->intr_lock, flags);
+}
+
+void msm_dsi_host_sw_reset(struct mipi_dsi_host *host)
+{
+	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	u32 st;
+
+	if (!msm_host->power_on)
+		return;
+
+	dsi_sw_reset(msm_host);
+
+	st = dsi_read(msm_host, REG_DSI_FIFO_STATUS);
+	if (st)
+		dsi_write(msm_host, REG_DSI_FIFO_STATUS, st);
+	st = dsi_read(msm_host, REG_DSI_ACK_ERR_STATUS);
+	if (st) {
+		dsi_write(msm_host, REG_DSI_ACK_ERR_STATUS, st);
+		dsi_write(msm_host, REG_DSI_ACK_ERR_STATUS, 0);
+	}
+	st = dsi_read(msm_host, REG_DSI_TIMEOUT_STATUS);
+	if (st)
+		dsi_write(msm_host, REG_DSI_TIMEOUT_STATUS, st);
+	st = dsi_read(msm_host, REG_DSI_DLN0_PHY_ERR);
+	if (st)
+		dsi_write(msm_host, REG_DSI_DLN0_PHY_ERR, st);
+
+	dsi_clear_irq_error(msm_host);
+	if (msm_host->enabled)
+		dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 1);
+}
+
+int msm_dsi_host_wait_mdp_idle(struct mipi_dsi_host *host)
+{
+	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	u32 st;
+
+	if (!msm_host->power_on || (msm_host->mode_flags & MIPI_DSI_MODE_VIDEO))
+		return 0;
+
+	return readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0,
+				  st,
+				  !(st & (DSI_STATUS0_CMD_MODE_MDP_BUSY |
+					  DSI_STATUS0_CMD_MODE_DMA_BUSY)),
+				  100, 20000);
+}
+
 static void dsi_err_worker(struct work_struct *work)
 {
 	struct msm_dsi_host *msm_host =
 		container_of(work, struct msm_dsi_host, err_work);
 	u32 status = msm_host->err_work_state;
 
-	pr_err_ratelimited("%s: status=%x\n", __func__, status);
-	if (status & DSI_ERR_STATE_MDP_FIFO_UNDERFLOW)
-		dsi_sw_reset(msm_host);
+	if (!msm_host->power_on) {
+		msm_host->err_work_state = 0;
+		return;
+	}
+
+	if (status)
+		pr_err_ratelimited("%s: dsi%d status=%x\n",
+				   __func__, msm_host->id, status);
+	if (status & DSI_ERR_STATE_MDP_FIFO_UNDERFLOW) {
+		u32 st;
+		int poll_ret;
+
+		/*
+		 * Wait up to 20 ms (> 1 frame) for an active command-mode MDP
+		 * transfer to finish before resetting DSI. Resetting DSI mid-frame
+		 * without MDP5 CTL_SW_RESET wedges MDP5 CTL/PPB; if CMD_MODE_MDP_BUSY
+		 * stays stuck, mdp5_crtc_wait_for_pp_done() resets CTL + DSI together.
+		 */
+		poll_ret = readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0, st,
+					      !(st & (DSI_STATUS0_CMD_MODE_MDP_BUSY |
+						      DSI_STATUS0_CMD_MODE_DMA_BUSY)),
+					      200, 20000);
+		if (!poll_ret) {
+			if (!msm_dsi_manager_sw_reset_bonded())
+				dsi_sw_reset(msm_host);
+		}
+	}
 
 	/* It is safe to clear here because error irq is disabled. */
 	msm_host->err_work_state = 0;
+
+	/* Clear residual DSI_IRQ_ERROR before re-enabling error interrupt */
+	dsi_clear_irq_error(msm_host);
+
+	if (msm_host->cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	    msm_host->cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2) {
+		u32 fifo = dsi_read(msm_host, REG_DSI_FIFO_STATUS);
+
+		if (fifo & 0xcccc4409) {
+			pr_err_ratelimited("%s: dsi%d fifo_status=0x%08x stuck after reset, masking error IRQ\n",
+					   __func__, msm_host->id, fifo);
+			return;
+		}
+	}
 
 	/* enable dsi error interrupt */
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 1);
@@ -1633,6 +1785,30 @@ static void dsi_fifo_status(struct msm_dsi_host *msm_host)
 
 	status = dsi_read(msm_host, REG_DSI_FIFO_STATUS);
 
+	if (msm_host->cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
+	    msm_host->cfg_hnd->minor == MSM_DSI_6G_VER_MINOR_V1_4_2) {
+		/*
+		 * Stock 3.10 mdss_dsi_host.c:2886: BIT(7)
+		 * (CMD_MDP_FIFO_UNDERFLOW) is masked in ERR_INT_MASK0 and
+		 * benign on its own (0x11111080), whereas DLN0..3 HS FIFO
+		 * underflow/overflow (0x88880000 / 0x44440000) are sticky
+		 * hardware latches that CANNOT be cleared by writing
+		 * REG_DSI_FIFO_STATUS — only dsi_sw_reset() clears them.
+		 */
+		if (status & 0xcccc4409) {
+			dsi_write(msm_host, REG_DSI_FIFO_STATUS, status);
+			pr_err_ratelimited("%s: dsi%d fifo_status=0x%08x\n",
+					   __func__, msm_host->id, status);
+			msm_host->err_work_state |= DSI_ERR_STATE_FIFO;
+			if (status & 0xcccc0000)
+				msm_host->err_work_state |=
+					DSI_ERR_STATE_MDP_FIFO_UNDERFLOW;
+		} else if (status) {
+			dsi_write(msm_host, REG_DSI_FIFO_STATUS, status);
+		}
+		return;
+	}
+
 	/* fifo underflow, overflow */
 	if (status) {
 		dsi_write(msm_host, REG_DSI_FIFO_STATUS, status);
@@ -1680,6 +1856,9 @@ static void dsi_error(struct msm_dsi_host *msm_host)
 	dsi_status(msm_host);
 	dsi_dln0_phy_err(msm_host);
 
+	/* Clear DSI_IRQ_ERROR after clearing error source registers (stock 3.10) */
+	dsi_clear_irq_error(msm_host);
+
 	queue_work(msm_host->workqueue, &msm_host->err_work);
 }
 
@@ -1694,7 +1873,8 @@ static irqreturn_t dsi_host_irq(int irq, void *ptr)
 
 	spin_lock_irqsave(&msm_host->intr_lock, flags);
 	isr = dsi_read(msm_host, REG_DSI_INTR_CTRL);
-	dsi_write(msm_host, REG_DSI_INTR_CTRL, isr);
+	/* Do not ack DSI_IRQ_ERROR until dsi_error() clears source registers */
+	dsi_write(msm_host, REG_DSI_INTR_CTRL, isr & ~DSI_IRQ_ERROR);
 	spin_unlock_irqrestore(&msm_host->intr_lock, flags);
 
 	DBG("isr=0x%x, id=%d", isr, msm_host->id);
@@ -2159,16 +2339,40 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 	cfg_hnd->ops->link_clk_set_rate(msm_host);
 	cfg_hnd->ops->link_clk_enable(msm_host);
 
+	/*
+	 * Ensure any active command-mode MDP or DMA transfer completes before
+	 * mutating TX power mode / DSI_CTRL for a DCS command.
+	 */
+	if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO)) {
+		u32 st;
+		int poll_ret;
+
+		poll_ret = readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0,
+					      st,
+					      !(st & (DSI_STATUS0_CMD_MODE_MDP_BUSY |
+						      DSI_STATUS0_CMD_MODE_DMA_BUSY)),
+					      100, 20000);
+		if (poll_ret) {
+			cfg_hnd->ops->link_clk_disable(msm_host);
+			pm_runtime_put(&msm_host->pdev->dev);
+			return -EBUSY;
+		}
+	}
+
 	/* TODO: vote for bus bandwidth */
 
 	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
 		dsi_set_tx_power_mode(0, msm_host);
 
 	msm_host->dma_cmd_ctrl_restore = dsi_read(msm_host, REG_DSI_CTRL);
-	dsi_write(msm_host, REG_DSI_CTRL,
-		msm_host->dma_cmd_ctrl_restore |
-		DSI_CTRL_CMD_MODE_EN |
-		DSI_CTRL_ENABLE);
+	if ((msm_host->dma_cmd_ctrl_restore &
+	     (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE)) !=
+	    (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE)) {
+		dsi_write(msm_host, REG_DSI_CTRL,
+			  msm_host->dma_cmd_ctrl_restore |
+			  DSI_CTRL_CMD_MODE_EN |
+			  DSI_CTRL_ENABLE);
+	}
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 1);
 
 	return 0;
@@ -2181,7 +2385,10 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
 
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 0);
-	dsi_write(msm_host, REG_DSI_CTRL, msm_host->dma_cmd_ctrl_restore);
+	if ((msm_host->dma_cmd_ctrl_restore &
+	     (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE)) !=
+	    (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE))
+		dsi_write(msm_host, REG_DSI_CTRL, msm_host->dma_cmd_ctrl_restore);
 
 	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
 		dsi_set_tx_power_mode(1, msm_host);
@@ -2266,6 +2473,25 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		}
 
 		/*
+		 * Wait for BTA readback to finish on the wire before reading
+		 * RDBK_DATA registers (CMD_DMA_DONE can fire before BTA completes).
+		 */
+		{
+			u32 st;
+
+			readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0,
+					   st,
+					   !(st & (DSI_STATUS0_CMD_MODE_ENGINE_BUSY |
+						   DSI_STATUS0_CMD_MODE_DMA_BUSY |
+						   DSI_STATUS0_DSI_BUSY)),
+					   20, 10000);
+			/* Also clear any latched BTA_DONE status bit */
+			st = dsi_read(msm_host, REG_DSI_INTR_CTRL);
+			if (st & DSI_IRQ_BTA_DONE)
+				dsi_write(msm_host, REG_DSI_INTR_CTRL, st);
+		}
+
+		/*
 		 * once cmd_dma_done interrupt received,
 		 * return data from client is ready and stored
 		 * at RDBK_DATA register already
@@ -2273,6 +2499,18 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		 * after that dcs header lost during shift into registers
 		 */
 		dlen = dsi_cmd_dma_rx(msm_host, buf, rx_byte, pkt_size);
+		if (buf[0] == 0x00) {
+			pr_warn("%s: rx empty: rdbk0=%08x rdbk_ctrl=%08x ack_err=%08x st0=%08x fifo=%08x lane=%08x dma=%08x/%u\n",
+				__func__,
+				dsi_read(msm_host, REG_DSI_RDBK_DATA(0)),
+				dsi_read(msm_host, REG_DSI_RDBK_DATA_CTRL),
+				dsi_read(msm_host, REG_DSI_ACK_ERR_STATUS),
+				dsi_read(msm_host, REG_DSI_STATUS0),
+				dsi_read(msm_host, REG_DSI_FIFO_STATUS),
+				dsi_read(msm_host, REG_DSI_LANE_STATUS),
+				dsi_read(msm_host, REG_DSI_DMA_BASE),
+				dsi_read(msm_host, REG_DSI_DMA_LEN));
+		}
 
 		if (dlen <= 0)
 			return 0;
@@ -2331,7 +2569,8 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		ret = dsi_long_read_resp(buf, msg);
 		break;
 	default:
-		pr_warn("%s:Invalid response cmd\n", __func__);
+		pr_warn("%s:Invalid response cmd=0x%02x [%02x %02x %02x %02x]\n",
+			__func__, cmd, buf[0], buf[1], buf[2], buf[3]);
 		ret = 0;
 	}
 
@@ -2407,6 +2646,21 @@ void msm_dsi_host_enable_irq(struct mipi_dsi_host *host)
 void msm_dsi_host_disable_irq(struct mipi_dsi_host *host)
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+
+	if (msm_host->power_on) {
+		unsigned long flags;
+
+		/*
+		 * Mask all DSI interrupts and clear latched status before
+		 * disabling the chained MDSS child IRQ, preventing an
+		 * unmasked level IRQ from spinning msm_mdss_irq() on CPU0.
+		 */
+		spin_lock_irqsave(&msm_host->intr_lock, flags);
+		dsi_write(msm_host, REG_DSI_INTR_CTRL,
+			  dsi_read(msm_host, REG_DSI_INTR_CTRL) & 0x55555555);
+		(void)dsi_read(msm_host, REG_DSI_INTR_CTRL);
+		spin_unlock_irqrestore(&msm_host->intr_lock, flags);
+	}
 
 	disable_irq(msm_host->irq);
 }
@@ -2492,6 +2746,13 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
 	ret = cfg_hnd->ops->link_clk_set_rate(msm_host);
 	if (!ret)
 		ret = cfg_hnd->ops->link_clk_enable(msm_host);
+	if (!ret)
+		/*
+		 * Re-latch byte/pixel RCG dividers now that the DSI PHY PLL
+		 * is locked and ticking (on 28nm HPM, the initial set_rate runs
+		 * before the VCO is prepared so RCG CMD_UPDATE cannot complete).
+		 */
+		ret = cfg_hnd->ops->link_clk_set_rate(msm_host);
 	if (ret) {
 		pr_err("%s: failed to enable link clocks. ret=%d\n",
 		       __func__, ret);
@@ -2536,7 +2797,13 @@ int msm_dsi_host_power_off(struct mipi_dsi_host *host)
 		goto unlock_ret;
 	}
 
+	msm_host->power_on = false;
+
 	dsi_ctrl_disable(msm_host);
+	dsi_write(msm_host, REG_DSI_INTR_CTRL,
+		  dsi_read(msm_host, REG_DSI_INTR_CTRL) & 0x55555555);
+	(void)dsi_read(msm_host, REG_DSI_INTR_CTRL);
+	cancel_work_sync(&msm_host->err_work);
 
 	pinctrl_pm_select_sleep_state(&msm_host->pdev->dev);
 
@@ -2550,11 +2817,44 @@ int msm_dsi_host_power_off(struct mipi_dsi_host *host)
 
 	DBG("-");
 
-	msm_host->power_on = false;
-
 unlock_ret:
 	mutex_unlock(&msm_host->dev_mutex);
 	return 0;
+}
+
+bool msm_dsi_host_force_clk_hs(struct mipi_dsi_host *host)
+{
+	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	u32 lane_ctrl;
+
+	if (!msm_host->power_on ||
+	    (msm_host->mode_flags & MIPI_DSI_CLOCK_NON_CONTINUOUS))
+		return false;
+
+	lane_ctrl = dsi_read(msm_host, REG_DSI_LANE_CTRL);
+	if (lane_ctrl & DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST)
+		return false;
+
+	dsi_write(msm_host, REG_DSI_LANE_CTRL,
+		  lane_ctrl | DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST);
+	wmb();
+	return true;
+}
+
+void msm_dsi_host_clear_clk_hs(struct mipi_dsi_host *host)
+{
+	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	u32 lane_ctrl;
+
+	if (!msm_host->power_on)
+		return;
+
+	lane_ctrl = dsi_read(msm_host, REG_DSI_LANE_CTRL);
+	if (lane_ctrl & DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST) {
+		dsi_write(msm_host, REG_DSI_LANE_CTRL,
+			  lane_ctrl & ~DSI_LANE_CTRL_CLKLN_HS_FORCE_REQUEST);
+		wmb();
+	}
 }
 
 int msm_dsi_host_set_display_mode(struct mipi_dsi_host *host,
