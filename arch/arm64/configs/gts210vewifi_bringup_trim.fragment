@@ -1,0 +1,62 @@
+# Size and ARMv8.0-A bringup trim fragment for SM-T813 (gts210vewifi, MSM8976).
+# Samsung MSM8976 LK loads the 64-bit Image at 0x20080000 with limited
+# decompression/DTB headroom (~30-32 MB). Unmodified gki_defconfig produces
+# a ~45 MB uncompressed Image due to BTF, kCFI, AutoFDO, KVM, and multi-SoC
+# drivers. Trim unused GKI bloat so uncompressed Image fits comfortably < 26 MB.
+
+# Unused ARM64 SoC families
+# CONFIG_ARCH_SUNXI is not set
+# CONFIG_ARCH_HISI is not set
+# CONFIG_ARCH_TEGRA is not set
+
+# Unused buses / virtualization (QHEE owns EL2; no PCIe or SCSI/UFS on MSM8976)
+# CONFIG_VIRTUALIZATION is not set
+# CONFIG_KVM is not set
+# CONFIG_PCI is not set
+# CONFIG_SCSI is not set
+
+# Heavy binary-size/runtime overhead not supported or not needed on ARMv8.0-A
+# CONFIG_DEBUG_INFO_BTF is not set
+# CONFIG_DEBUG_INFO_BTF_MODULES is not set
+# CONFIG_DEBUG_INFO is not set
+# CONFIG_DEBUG_INFO_DWARF5 is not set
+# CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT is not set
+CONFIG_DEBUG_INFO_NONE=y
+# CONFIG_AUTOFDO_CLANG is not set
+# CONFIG_CFI is not set
+# CONFIG_CFI_CLANG is not set
+# CONFIG_SHADOW_CALL_STACK is not set
+# CONFIG_KALLSYMS_ALL is not set
+# Keep minimal tracing/event-tracing enabled because CONFIG_ANDROID_BINDER_IPC
+# depends on EVENT_TRACING in Linux 6.18.
+CONFIG_FTRACE=y
+CONFIG_TRACING=y
+CONFIG_EVENT_TRACING=y
+# CONFIG_FUNCTION_TRACER is not set
+# CONFIG_KPROBES is not set
+# CONFIG_KUNIT is not set
+
+# Android Binder IPC + BinderFS (required by servicemanager / Android 17 init)
+CONFIG_ANDROID_BINDER_IPC=y
+CONFIG_ANDROID_BINDERFS=y
+CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
+# CONFIG_RANDOMIZE_BASE is not set
+# CONFIG_UBSAN is not set
+# CONFIG_KASAN is not set
+# CONFIG_KCSAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE is not set
+CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+
+# ARMv8.2+ features not present on Cortex-A53/A72 (ARMv8.0-A)
+# CONFIG_ARM64_PTR_AUTH is not set
+# CONFIG_ARM64_BTI is not set
+# CONFIG_ARM64_MTE is not set
+# CONFIG_ARM64_SVE is not set
+# CONFIG_ARM64_SME is not set
+
+# Keep pstore/ramoops console + pmsg built in for boot diagnostics
+CONFIG_PSTORE=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+CONFIG_PSTORE_RAM=y

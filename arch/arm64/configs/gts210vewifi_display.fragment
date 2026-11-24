@@ -1,26 +1,40 @@
-# Downstream fbdev MDSS display stack + Samsung ANA38401 AMS968HH01 QXGA
-# dual-DSI command-mode panel for SM-T813 (gts210vewifi, MSM8976).
-# Merge on top of gki_defconfig + gts210vewifi_gki.fragment + gts210vewifi_kgsl.fragment.
+# Mainline DRM/KMS (drm/msm MDP5 + bonded dual-DSI + 28nm HPM PHY) +
+# Samsung ANA38401 AMS968HH01 QXGA AMOLED panel + USB DisplayLink HDMI
+# for SM-T813 (gts210vewifi, MSM8976). KGSL remains exclusive GPU owner.
 
-# Framebuffer core (disable simplefb so mdss_fb claims /dev/graphics/fb0)
-CONFIG_FB=y
-CONFIG_FB_DEVICE=y
+# Disable legacy downstream fbdev MDSS stack
+# CONFIG_FB_MSM is not set
+# CONFIG_FB_MSM_MDSS is not set
+# CONFIG_MSM_MDSS_PLL is not set
+# CONFIG_FB_MSM_MDSS_SAMSUNG is not set
 # CONFIG_FB_SIMPLE is not set
+# CONFIG_DRM_SIMPLEDRM is not set
+
+# Core DRM / KMS + Backlight + fbdev emulation
+CONFIG_DRM=y
+CONFIG_DRM_KMS_HELPER=y
+CONFIG_DRM_FBDEV_EMULATION=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
-CONFIG_LCD_CLASS_DEVICE=y
 
-# Avoid GKI hidden DRM selects (DRM_MIPI_DSI) when DRM is disabled
-# CONFIG_GKI_HACKS_TO_FIX is not set
-# CONFIG_GKI_HIDDEN_DRM_CONFIGS is not set
+# Mainline MSM DRM: MDP5 + DSI + 28nm PHY/PLL only (trim MDP4/DPU/DP/other PHYs)
+CONFIG_DRM_MSM=y
+# CONFIG_DRM_MSM_MDP4 is not set
+CONFIG_DRM_MSM_MDP5=y
+# CONFIG_DRM_MSM_DPU is not set
+# CONFIG_DRM_MSM_DP is not set
+# CONFIG_DRM_MSM_HDMI is not set
+CONFIG_DRM_MSM_DSI=y
+CONFIG_DRM_MSM_DSI_28NM_PHY=y
+# CONFIG_DRM_MSM_DSI_20NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_28NM_8960_PHY is not set
+# CONFIG_DRM_MSM_DSI_14NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_10NM_PHY is not set
+# CONFIG_DRM_MSM_DSI_7NM_PHY is not set
+CONFIG_DRM_MSM_DSI_PLL=y
+# CONFIG_DRM_MSM_GPU_STATE is not set
 
-# Qualcomm MDSS fbdev + 28nm HPM DSI PLL
-CONFIG_FB_MSM=y
-CONFIG_FB_MSM_MDSS=y
-CONFIG_MSM_MDSS_PLL=y
-CONFIG_FB_MSM_MDSS_WRITEBACK=y
-# CONFIG_FB_MSM_MDSS_XLOG_DEBUG is not set
+# Samsung Galaxy Tab S2 9.7 (SM-T813) ANA38401 / AMS968HH01 dual-DSI AMOLED panel
+CONFIG_DRM_PANEL_SAMSUNG_ANA38401=y
 
-# Samsung ss_dsi framework + ANA38401 AMS968HH01 QXGA AMOLED panel
-CONFIG_FB_MSM_MDSS_SAMSUNG=y
-CONFIG_FB_MSM_MDSS_SAMSUNG_BROADCAST=y
-CONFIG_PANEL_ANA38401_AMS968HH01_QXGA=y
+# Bonus: USB-OTG external HDMI adapters (DisplayLink UDL)
+CONFIG_DRM_UDL=y
