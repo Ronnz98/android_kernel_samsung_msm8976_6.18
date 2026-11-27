@@ -108,3 +108,10 @@ config GET_REAR_MODULE_ID
 config MSM_CAMERA_DEBUG
 	bool "Qualcomm MSM camera debugging with printk"
 	depends on MSMB_CAMERA
+
+config MSMB_JPEG
+	bool "Qualcomm MSM JPEG 1.0 Hardware Encoder/Decoder support"
+	depends on MSMB_CAMERA
+	default y
+	help
+	  Enable support for Qualcomm MSM JPEG 1.0 engine (/dev/jpeg0).
