@@ -537,7 +537,7 @@ static int ana38401_unprepare(struct drm_panel *panel)
  *   (matches stock qcom,mdss-dsi-panel-clockrate = 896 MHz) at 60.00 Hz.
  */
 static const struct drm_display_mode ana38401_mode = {
-	.clock = 298667,
+	.clock = 298368,
 	.hdisplay = 2048,
 	.hsync_start = 2048 + 32,
 	.hsync_end = 2048 + 32 + 424,
@@ -610,7 +610,7 @@ static int ana38401_bl_update_status(struct backlight_device *bl)
 	if ((int)idx == ctx->last_bl_idx)
 		return 0;
 
-	dev_info_ratelimited(&dsi->dev, "bl update: %u -> idx %u\n", brightness, idx);
+	dev_dbg(&dsi->dev, "bl update: %u -> idx %u\n", brightness, idx);
 	e = &ana38401_bl_table[idx];
 
 	/* Send runtime brightness updates in HS mode while streaming */
