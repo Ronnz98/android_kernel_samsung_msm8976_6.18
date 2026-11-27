@@ -215,6 +215,10 @@ static int qcom_icc_rpm_set(struct qcom_icc_node *qn, u64 *bw)
 	for (rpm_ctx = 0; rpm_ctx < QCOM_SMD_RPM_STATE_NUM; rpm_ctx++) {
 		bw_bps = icc_units_to_bps(bw[rpm_ctx]);
 
+		if (qn->rpm_bw_committed[rpm_ctx] &&
+		    qn->last_rpm_bw[rpm_ctx] == bw_bps)
+			continue;
+
 		if (qn->mas_rpm_id != -1) {
 			ret = qcom_icc_rpm_smd_send(rpm_ctx,
 						    RPM_BUS_MASTER_REQ,
@@ -238,6 +242,9 @@ static int qcom_icc_rpm_set(struct qcom_icc_node *qn, u64 *bw)
 				return ret;
 			}
 		}
+
+		qn->last_rpm_bw[rpm_ctx] = bw_bps;
+		qn->rpm_bw_committed[rpm_ctx] = true;
 	}
 
 	return 0;

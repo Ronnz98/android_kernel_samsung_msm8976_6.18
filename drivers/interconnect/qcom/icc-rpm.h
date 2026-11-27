@@ -123,6 +123,8 @@ struct qcom_icc_node {
 	u16 ab_coeff;
 	u16 ib_coeff;
 	u32 bus_clk_rate[QCOM_SMD_RPM_STATE_NUM];
+	u64 last_rpm_bw[QCOM_SMD_RPM_STATE_NUM];
+	bool rpm_bw_committed[QCOM_SMD_RPM_STATE_NUM];
 };
 
 struct qcom_icc_desc {
