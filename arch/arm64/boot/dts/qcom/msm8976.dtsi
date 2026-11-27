@@ -1492,6 +1492,22 @@
 			#size-cells = <1>;
 			#iommu-cells = <1>;
 
+			/* CPP */
+			iommu-ctx@13000 {
+				compatible = "qcom,msm-iommu-v2-ns";
+				reg = <0x13000 0x1000>;
+				qcom,ctx-asid = <18>;
+				interrupts = <GIC_SPI 111 IRQ_TYPE_LEVEL_HIGH>;
+			};
+
+			/* JPEG ENC0 */
+			iommu-ctx@14000 {
+				compatible = "qcom,msm-iommu-v2-ns";
+				reg = <0x14000 0x1000>;
+				qcom,ctx-asid = <19>;
+				interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_HIGH>;
+			};
+
 			/* VFE */
 			iommu-ctx@15000 {
 				compatible = "qcom,msm-iommu-v2-ns";
