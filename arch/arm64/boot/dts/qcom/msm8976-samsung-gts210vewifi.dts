@@ -136,8 +136,8 @@
 			reg = <0x1b>;
 
 			interrupts-extended = <&tlmm 120 IRQ_TYPE_LEVEL_HIGH>;
-			realtek,reset-gpios = <&tlmm 144 GPIO_ACTIVE_LOW>;
-			realtek,ldo1-en-gpios = <&pm8950_gpios 7 GPIO_ACTIVE_HIGH>;
+			reset-gpios = <&tlmm 144 GPIO_ACTIVE_HIGH>;
+			ldo1-en-gpios = <&pm8950_gpios 7 GPIO_ACTIVE_HIGH>;
 
 			realtek,in3-differential;
 			realtek,in4-differential;
