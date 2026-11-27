@@ -27,10 +27,30 @@ CONFIG_POWER_RESET_QCOM_PON=y
 # IMEM syscon reboot-mode (0x0860065c) for Samsung bootloader/recovery/download
 CONFIG_SYSCON_REBOOT_MODE=y
 
-# Fix silent drop of ATH10K/ATH10K_SDIO (gki_defconfig disables WLAN_VENDOR_ATH)
+# Built-in Wi-Fi (QCA6174 SDIO via ath10k_sdio) + RFKILL
+CONFIG_RFKILL=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
 CONFIG_WLAN_VENDOR_ATH=y
-CONFIG_ATH10K=m
-CONFIG_ATH10K_SDIO=m
+CONFIG_ATH10K=y
+CONFIG_ATH10K_SDIO=y
+
+# Built-in Bluetooth (QCA6174 UART serdev via hci_qca)
+# POWER_SEQUENCING=y is required so BT_HCIUART/BT_QCA are not capped to =m
+CONFIG_POWER_SEQUENCING=y
+CONFIG_BT=y
+CONFIG_BT_RFCOMM=y
+CONFIG_BT_BNEP=y
+CONFIG_BT_HIDP=y
+CONFIG_BT_BCM=y
+CONFIG_BT_QCA=y
+CONFIG_BT_HCIUART=y
+
+# Built-in IIO Sensors (LSM6DS3 IMU, YAS537 magnetometer, SX9310 grip)
+CONFIG_IIO_ST_LSM6DSX=y
+CONFIG_IIO_ST_LSM6DSX_I2C=y
+CONFIG_YAMAHA_YAS530=y
+CONFIG_SX9310=y
 
 # Built-in ZRAM so /sys/block/zram0 exists during init.qcom.rc "on early-init"
 CONFIG_ZSMALLOC=y
@@ -54,9 +74,6 @@ CONFIG_QCOM_SOCINFO=y
 
 # USB ConfigFS RNDIS tethering
 CONFIG_USB_CONFIGFS_RNDIS=y
-
-# Bluetooth PAN tethering (other BT_HCIUART_QCA/RFCOMM/HIDP already enabled)
-CONFIG_BT_BNEP=m
 
 # Samsung USB/BT keyboard & accessory HID quirks
 CONFIG_HID_SAMSUNG=m
