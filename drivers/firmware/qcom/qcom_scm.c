@@ -232,6 +232,7 @@ struct qcom_tzmem_pool *qcom_scm_get_tzmem_pool(void)
 
 	return __scm->mempool;
 }
+EXPORT_SYMBOL_GPL(qcom_scm_get_tzmem_pool);
 
 static enum qcom_scm_convention __get_convention(void)
 {
@@ -2140,6 +2141,43 @@ static int qcom_scm_qseecom_init(struct qcom_scm *scm)
 }
 
 #endif /* CONFIG_QCOM_QSEECOM */
+
+int qcom_scm_qseecom_raw_call(u32 owner, u32 svc, u32 cmd, u32 arginfo,
+			      const u64 args[10], u64 res_out[3])
+{
+	struct qcom_scm_desc desc = {};
+	struct qcom_scm_res scm_res = {};
+	int ret, i;
+
+	if (!qcom_scm_is_available())
+		return -ENODEV;
+
+	desc.owner = owner;
+	desc.svc = svc;
+	desc.cmd = cmd;
+	desc.arginfo = arginfo;
+	if (args) {
+		for (i = 0; i < MAX_QCOM_SCM_ARGS; i++)
+			desc.args[i] = args[i];
+	}
+
+	ret = qcom_scm_clk_enable();
+	if (ret)
+		return ret;
+
+	ret = qcom_scm_call(__scm->dev, &desc, &scm_res);
+
+	qcom_scm_clk_disable();
+
+	if (res_out) {
+		res_out[0] = scm_res.result[0];
+		res_out[1] = scm_res.result[1];
+		res_out[2] = scm_res.result[2];
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_qseecom_raw_call);
 
 /**
  * qcom_scm_qtee_invoke_smc() - Invoke a QTEE object.
