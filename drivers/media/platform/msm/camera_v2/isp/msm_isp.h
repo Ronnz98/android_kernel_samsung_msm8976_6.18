@@ -665,6 +665,7 @@ struct vfe_device {
 	void __iomem *vfe_vbif_base;
 	struct device *iommu_ctx[MAX_IOMMU_CTX];
 	struct regulator *fs_vfe;
+	struct icc_path *icc_path;
 	struct clk **vfe_clk;
 	uint32_t num_clk;
 

@@ -268,30 +268,38 @@ static int msm_vfe40_init_hardware(struct vfe_device *vfe_dev)
 		goto bus_scale_register_failed;
 	}
 
-	if (vfe_dev->fs_vfe) {
-		rc = regulator_enable(vfe_dev->fs_vfe);
-		if (rc) {
-			pr_err("%s: Regulator enable failed\n", __func__);
-			goto fs_failed;
-		}
+	if (vfe_dev->icc_path) {
+		rc = icc_set_bw(vfe_dev->icc_path,
+				MBps_to_icc(400), MBps_to_icc(800));
+		if (rc)
+			pr_warn("%s: icc_set_bw failed: %d\n", __func__, rc);
+	}
+
+	rc = pm_runtime_resume_and_get(&vfe_dev->pdev->dev);
+	if (rc < 0) {
+		pr_err("%s: pm_runtime_resume_and_get failed: %d\n",
+		       __func__, rc);
+		goto fs_failed;
 	}
 
 	rc = msm_isp_get_clk_info(vfe_dev, vfe_dev->pdev,
 		 &msm_vfe40_clk_info[0]);
 	if (rc < 0) {
 		pr_err("msm_isp_get_clk_info() failed\n");
-		goto fs_failed;
+		goto clk_get_failed;
 	}
 	if (vfe_dev->num_clk <= 0) {
 		pr_err("%s: Invalid num of clock\n", __func__);
-		goto fs_failed;
+		rc = -EINVAL;
+		goto clk_get_failed;
 	} else {
 		vfe_dev->vfe_clk =
 			kzalloc(sizeof(struct clk *) * vfe_dev->num_clk,
 			GFP_KERNEL);
 		if (!vfe_dev->vfe_clk) {
 			pr_err("%s:%d No memory\n", __func__, __LINE__);
-			return -ENOMEM;
+			rc = -ENOMEM;
+			goto clk_get_failed;
 		}
 	}
 	rc = msm_cam_clk_enable(&vfe_dev->pdev->dev, msm_vfe40_clk_info,
@@ -335,10 +343,12 @@ vfe_remap_failed:
 	msm_cam_clk_enable(&vfe_dev->pdev->dev, msm_vfe40_clk_info,
 		vfe_dev->vfe_clk, vfe_dev->num_clk, 0);
 clk_enable_failed:
-	if (vfe_dev->fs_vfe)
-		regulator_disable(vfe_dev->fs_vfe);
 	kfree(vfe_dev->vfe_clk);
+clk_get_failed:
+	pm_runtime_put_sync(&vfe_dev->pdev->dev);
 fs_failed:
+	if (vfe_dev->icc_path)
+		icc_set_bw(vfe_dev->icc_path, 0, 0);
 	msm_isp_deinit_bandwidth_mgr(ISP_VFE0 + vfe_dev->pdev->id);
 bus_scale_register_failed:
 	return rc;
@@ -362,7 +372,9 @@ static void msm_vfe40_release_hardware(struct vfe_device *vfe_dev)
 	iounmap(vfe_dev->vfe_base);
 	vfe_dev->vfe_base = NULL;
 	kfree(vfe_dev->vfe_clk);
-	regulator_disable(vfe_dev->fs_vfe);
+	pm_runtime_put_sync(&vfe_dev->pdev->dev);
+	if (vfe_dev->icc_path)
+		icc_set_bw(vfe_dev->icc_path, 0, 0);
 	msm_isp_deinit_bandwidth_mgr(ISP_VFE0 + vfe_dev->pdev->id);
 }
 
@@ -2189,22 +2201,25 @@ static int msm_vfe40_get_platform_data(struct vfe_device *vfe_dev)
 		goto vfe_no_resource;
 	}
 
-	vfe_dev->vfe_irq = platform_get_resource_byname(vfe_dev->pdev,
-		IORESOURCE_IRQ, "vfe");
+	vfe_dev->vfe_irq = cam_get_irq_resource(vfe_dev->pdev, "vfe");
 	if (!vfe_dev->vfe_irq) {
 		pr_err("%s: no irq resource?\n", __func__);
 		rc = -ENODEV;
 		goto vfe_no_resource;
 	}
 
-	vfe_dev->fs_vfe = regulator_get(&vfe_dev->pdev->dev, "vdd");
-	if (IS_ERR(vfe_dev->fs_vfe)) {
-		pr_err("%s: Regulator get failed %ld\n", __func__,
-		PTR_ERR(vfe_dev->fs_vfe));
-		vfe_dev->fs_vfe = NULL;
-		rc = -ENODEV;
-		goto vfe_no_resource;
+	vfe_dev->icc_path = devm_of_icc_get(&vfe_dev->pdev->dev, NULL);
+	if (IS_ERR(vfe_dev->icc_path)) {
+		rc = PTR_ERR(vfe_dev->icc_path);
+		vfe_dev->icc_path = NULL;
+		if (rc == -EPROBE_DEFER)
+			goto vfe_no_resource;
+		pr_warn("%s: devm_of_icc_get failed (%d), continuing\n",
+			__func__, rc);
+		rc = 0;
 	}
+
+	pm_runtime_enable(&vfe_dev->pdev->dev);
 
 vfe_no_resource:
 	return rc;

@@ -74,5 +74,7 @@ struct ispif_device {
 	struct regulator *fs_vfe1;
 	struct regulator *fs_mmagic_camss;
 	struct regulator *fs_camss;
+	struct device *pd_vfe0;
+	struct device *pd_vfe1;
 };
 #endif

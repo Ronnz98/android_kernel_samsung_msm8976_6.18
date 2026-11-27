@@ -99,81 +99,31 @@ static int msm_ispif_set_regulator(struct ispif_device *ispif_dev,
 	int rc = 0;
 
 	if (enable) {
-		if (!ispif_dev->fs_vfe0) {
-			ispif_dev->fs_vfe0 = regulator_get(
-				&ispif_dev->pdev->dev, "vfe0-vdd");
-			if (IS_ERR_OR_NULL(ispif_dev->fs_vfe0)) {
-				pr_err("%s: Regulator vfe0 get failed %ld\n",
-					__func__,
-					PTR_ERR(ispif_dev->fs_vfe0));
-				rc = -ENODEV;
-				goto vfe0_reg_get_failed;
+		if (ispif_dev->pd_vfe0) {
+			rc = pm_runtime_resume_and_get(ispif_dev->pd_vfe0);
+			if (rc < 0) {
+				pr_err("%s: VFE0 GDSC resume failed: %d\n",
+					__func__, rc);
+				return rc;
 			}
 		}
-
-		if (!ispif_dev->fs_vfe1) {
-			ispif_dev->fs_vfe1 = regulator_get(
-				&ispif_dev->pdev->dev, "vfe1-vdd");
-			if (IS_ERR_OR_NULL(ispif_dev->fs_vfe1)) {
-				pr_err("%s: Regulator vfe1 get failed %ld\n",
-					__func__,
-					PTR_ERR(ispif_dev->fs_vfe1));
-				rc = -ENODEV;
-				goto vfe1_reg_get_failed;
-			}
-		}
-
-		if (ispif_dev->fs_vfe0) {
-			rc = regulator_enable(ispif_dev->fs_vfe0);
-			if (rc) {
-				pr_err("%s: Regulator enable for vfe0 failed\n",
-					__func__);
-				goto fs_vfe0_en_failed;
-			}
-		}
-
-		if (ispif_dev->fs_vfe1) {
-			rc = regulator_enable(ispif_dev->fs_vfe1);
-			if (rc) {
-				pr_err("%s: Regulator enable for vfe0 failed\n",
-					__func__);
-				goto fs_vfe1_en_failed;
+		if (ispif_dev->pd_vfe1) {
+			rc = pm_runtime_resume_and_get(ispif_dev->pd_vfe1);
+			if (rc < 0) {
+				pr_err("%s: VFE1 GDSC resume failed: %d\n",
+					__func__, rc);
+				if (ispif_dev->pd_vfe0)
+					pm_runtime_put_sync(ispif_dev->pd_vfe0);
+				return rc;
 			}
 		}
 	} else {
-		if (ispif_dev->fs_vfe0) {
-			regulator_disable(ispif_dev->fs_vfe0);
-			regulator_put(ispif_dev->fs_vfe0);
-			ispif_dev->fs_vfe0 = NULL;
-		}
-
-		if (ispif_dev->fs_vfe1) {
-			regulator_disable(ispif_dev->fs_vfe1);
-			regulator_put(ispif_dev->fs_vfe1);
-			ispif_dev->fs_vfe1 = NULL;
-		}
-		if (ispif_dev->fs_camss) {
-			regulator_disable(ispif_dev->fs_camss);
-			regulator_put(ispif_dev->fs_camss);
-			ispif_dev->fs_camss = NULL;
-		}
-		if (ispif_dev->fs_mmagic_camss) {
-			regulator_disable(ispif_dev->fs_mmagic_camss);
-			regulator_put(ispif_dev->fs_mmagic_camss);
-			ispif_dev->fs_mmagic_camss = NULL;
-		}
+		if (ispif_dev->pd_vfe1)
+			pm_runtime_put_sync(ispif_dev->pd_vfe1);
+		if (ispif_dev->pd_vfe0)
+			pm_runtime_put_sync(ispif_dev->pd_vfe0);
 	}
-	return rc;
-fs_vfe1_en_failed:
-	regulator_disable(ispif_dev->fs_vfe0);
-fs_vfe0_en_failed:
-	regulator_put(ispif_dev->fs_vfe1);
-	ispif_dev->fs_vfe1 = NULL;
-vfe1_reg_get_failed:
-	regulator_put(ispif_dev->fs_vfe0);
-	ispif_dev->fs_vfe0 = NULL;
-vfe0_reg_get_failed:
-	return rc;
+	return 0;
 }
 
 static int msm_ispif_reset_hw(struct ispif_device *ispif, int release)
@@ -1559,12 +1509,30 @@ static int ispif_probe(struct platform_device *pdev)
 		rc = -ENODEV;
 		goto error;
 	}
-	ispif->irq = platform_get_resource_byname(pdev,
-		IORESOURCE_IRQ, "ispif");
+	ispif->irq = cam_get_irq_resource(pdev, "ispif");
 	if (!ispif->irq) {
 		pr_err("%s: no irq resource?\n", __func__);
 		rc = -ENODEV;
 		goto error;
+	}
+	ispif->pd_vfe0 = dev_pm_domain_attach_by_name(&pdev->dev, "vfe0");
+	if (IS_ERR(ispif->pd_vfe0)) {
+		rc = PTR_ERR(ispif->pd_vfe0);
+		ispif->pd_vfe0 = NULL;
+		if (rc != -EPROBE_DEFER)
+			pr_err("%s: vfe0 pd attach failed: %d\n", __func__, rc);
+		goto error;
+	}
+	if (ispif->hw_num_isps > 1) {
+		ispif->pd_vfe1 = dev_pm_domain_attach_by_name(&pdev->dev, "vfe1");
+		if (IS_ERR(ispif->pd_vfe1)) {
+			rc = PTR_ERR(ispif->pd_vfe1);
+			ispif->pd_vfe1 = NULL;
+			if (rc != -EPROBE_DEFER)
+				pr_err("%s: vfe1 pd attach failed: %d\n",
+					__func__, rc);
+			goto error;
+		}
 	}
 	ispif->io = request_mem_region(ispif->mem->start,
 		resource_size(ispif->mem), pdev->name);
@@ -1619,6 +1587,16 @@ static int ispif_probe(struct platform_device *pdev)
 	return 0;
 
 error:
+	if (ispif->clk_mux_io && ispif->clk_mux_mem)
+		release_mem_region(ispif->clk_mux_mem->start,
+			resource_size(ispif->clk_mux_mem));
+	if (ispif->io && ispif->mem)
+		release_mem_region(ispif->mem->start,
+			resource_size(ispif->mem));
+	if (ispif->pd_vfe1)
+		dev_pm_domain_detach(ispif->pd_vfe1, true);
+	if (ispif->pd_vfe0)
+		dev_pm_domain_detach(ispif->pd_vfe0, true);
 	mutex_destroy(&ispif->mutex);
 	kfree(ispif);
 	return rc;

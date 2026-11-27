@@ -514,6 +514,8 @@ int vfe_hw_probe(struct platform_device *pdev)
 
 	vfe_dev->common_data = (struct msm_vfe_common_dev_data *)
 		pdev->dev.platform_data;
+	if (!vfe_dev->common_data)
+		vfe_dev->common_data = &vfe_common_data;
 
 	if (pdev->dev.of_node) {
 		of_property_read_u32(pdev->dev.of_node,
@@ -550,8 +552,9 @@ int vfe_hw_probe(struct platform_device *pdev)
 		vfe_dev;
 	rc = vfe_dev->hw_info->vfe_ops.core_ops.get_platform_data(vfe_dev);
 	if (rc < 0) {
-		pr_err("%s: failed to get platform resources\n", __func__);
-		rc = -ENOMEM;
+		if (rc != -EPROBE_DEFER)
+			pr_err("%s: failed to get platform resources: %d\n",
+				__func__, rc);
 		goto probe_fail3;
 	}
 
