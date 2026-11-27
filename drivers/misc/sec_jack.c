@@ -25,6 +25,7 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/workqueue.h>
+#include <sound/rt5659.h>
 
 #define SEC_JACK_NO_DEVICE	0
 #define SEC_JACK_HEADSET_4POLE	1
@@ -82,20 +83,43 @@ static const unsigned int sec_jack_extcon_cables[] = {
 	EXTCON_NONE,
 };
 
+static struct sec_jack_data *sec_jack_global;
+
+static void sec_jack_redetect_cb(void)
+{
+	struct sec_jack_data *data = sec_jack_global;
+
+	if (data)
+		mod_delayed_work(system_wq, &data->det_work,
+				 msecs_to_jiffies(200));
+}
+
 static int sec_jack_read_adc_mv(struct sec_jack_data *data)
 {
+	struct gpio_desc *mux;
 	int val = 0, ret;
 
 	if (!data->adc_chan)
 		return 0;
 
+	/* Select EAR_ADC on shared MPP2 analog mux (GPIO 143 high) */
+	mux = gpiod_get_optional(data->dev, "mux", GPIOD_OUT_HIGH);
+	if (IS_ERR(mux))
+		dev_warn(data->dev, "mux gpio unavailable (%ld), reading ADC anyway\n",
+			 PTR_ERR(mux));
+	else if (mux)
+		usleep_range(2000, 3000);
+
 	ret = iio_read_channel_processed(data->adc_chan, &val);
+
+	if (!IS_ERR_OR_NULL(mux))
+		gpiod_put(mux);
+
 	if (ret < 0)
 		return ret;
 
-	/* QCOM SPMI VADC processed output is in microvolts */
-	if (val > 10000)
-		val /= 1000;
+	/* QCOM SPMI VADC processed output is always in microvolts */
+	val /= 1000;
 
 	data->last_adc_mv = val;
 	return val;
@@ -148,10 +172,15 @@ static void sec_jack_det_work_fn(struct work_struct *work)
 	mutex_lock(&data->lock);
 	inserted = gpiod_get_value_cansleep(data->det_gpio);
 	if (inserted <= 0) {
+		rt5659_sec_jack_set_micbias(false);
 		sec_jack_report_state(data, SEC_JACK_NO_DEVICE);
 		mutex_unlock(&data->lock);
 		return;
 	}
+
+	/* Power MICBIAS1 + LDO2 before sampling VADC so 4-pole headsets bias properly */
+	rt5659_sec_jack_set_micbias(true);
+	msleep(100);
 
 	adc = sec_jack_read_adc_mv(data);
 	if (adc >= 0 && data->num_det_zones) {
@@ -162,6 +191,12 @@ static void sec_jack_det_work_fn(struct work_struct *work)
 			}
 		}
 	}
+	dev_info(data->dev, "detect sample: adc=%dmV -> jack_type=%d\n",
+		 adc, jack_type);
+
+	/* Keep MICBIAS1 enabled for 4-pole headsets (mic + inline buttons) */
+	if (jack_type != SEC_JACK_HEADSET_4POLE)
+		rt5659_sec_jack_set_micbias(false);
 
 	sec_jack_report_state(data, jack_type);
 	mutex_unlock(&data->lock);
@@ -242,10 +277,18 @@ static ssize_t mic_adc_show(struct device *dev, struct device_attribute *attr,
 			    char *buf)
 {
 	struct sec_jack_data *data = dev_get_drvdata(dev);
+	bool temp_bias;
 	int adc;
 
 	mutex_lock(&data->lock);
+	temp_bias = (data->jack_type != SEC_JACK_HEADSET_4POLE);
+	if (temp_bias) {
+		rt5659_sec_jack_set_micbias(true);
+		msleep(50);
+	}
 	adc = sec_jack_read_adc_mv(data);
+	if (temp_bias)
+		rt5659_sec_jack_set_micbias(false);
 	mutex_unlock(&data->lock);
 
 	return sysfs_emit(buf, "%d\n", adc < 0 ? 0 : adc);
@@ -395,6 +438,9 @@ static int sec_jack_probe(struct platform_device *pdev)
 		data->audio_class = NULL;
 	}
 
+	sec_jack_global = data;
+	rt5659_register_jack_redetect(sec_jack_redetect_cb);
+
 	/* Run an initial detect pass for headsets plugged in at boot */
 	schedule_delayed_work(&data->det_work, msecs_to_jiffies(data->det_dbtime_ms));
 	return 0;
@@ -404,6 +450,8 @@ static void sec_jack_remove(struct platform_device *pdev)
 {
 	struct sec_jack_data *data = platform_get_drvdata(pdev);
 
+	rt5659_register_jack_redetect(NULL);
+	sec_jack_global = NULL;
 	cancel_delayed_work_sync(&data->det_work);
 	cancel_delayed_work_sync(&data->key_work);
 	if (data->sysfs_dev)
