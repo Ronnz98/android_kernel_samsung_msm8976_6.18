@@ -1383,6 +1383,16 @@ static int enable_regulators(struct kgsl_device *device)
 	if (test_and_set_bit(KGSL_PWRFLAGS_POWER_ON, &pwr->power_flags))
 		return 0;
 
+	if (!pwr->cx_gdsc && !pwr->gx_gdsc) {
+		ret = pm_runtime_resume_and_get(&device->pdev->dev);
+		if (ret < 0) {
+			clear_bit(KGSL_PWRFLAGS_POWER_ON, &pwr->power_flags);
+			return ret;
+		}
+		trace_kgsl_rail(device, KGSL_PWRFLAGS_POWER_ON);
+		return 0;
+	}
+
 	ret = kgsl_pwrctrl_enable_cx_gdsc(device, pwr->cx_gdsc);
 	if (!ret) {
 		/* Set parent in retention voltage to power up vdd supply */
@@ -1421,8 +1431,12 @@ static int kgsl_pwrctrl_pwrrail(struct kgsl_device *device, bool state)
 		if (test_and_clear_bit(KGSL_PWRFLAGS_POWER_ON,
 			&pwr->power_flags)) {
 			trace_kgsl_rail(device, state);
-			kgsl_pwrctrl_disable_gx_gdsc(device, pwr->gx_gdsc);
-			kgsl_pwrctrl_disable_cx_gdsc(device, pwr->cx_gdsc);
+			if (!pwr->cx_gdsc && !pwr->gx_gdsc) {
+				pm_runtime_put_sync(&device->pdev->dev);
+			} else {
+				kgsl_pwrctrl_disable_gx_gdsc(device, pwr->gx_gdsc);
+				kgsl_pwrctrl_disable_cx_gdsc(device, pwr->cx_gdsc);
+			}
 		}
 	} else
 		status = enable_regulators(device);

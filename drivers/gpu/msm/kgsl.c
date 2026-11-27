@@ -1419,7 +1419,8 @@ static int kgsl_release(struct inode *inodep, struct file *filep)
 	device->ftbl->device_private_destroy(dev_priv);
 
 	result = kgsl_close_device(device);
-	pm_runtime_put(&device->pdev->dev);
+	if (device->pwrctrl.gx_gdsc || device->pwrctrl.cx_gdsc)
+		pm_runtime_put(&device->pdev->dev);
 
 	return result;
 }
@@ -1453,12 +1454,14 @@ static int kgsl_open(struct inode *inodep, struct file *filep)
 		return -ENODEV;
 	}
 
-	result = pm_runtime_get_sync(&device->pdev->dev);
-	if (result < 0) {
-		dev_err(device->dev,
-			     "Runtime PM: Unable to wake up the device, rc = %d\n",
-			     result);
-		return result;
+	if (device->pwrctrl.gx_gdsc || device->pwrctrl.cx_gdsc) {
+		result = pm_runtime_get_sync(&device->pdev->dev);
+		if (result < 0) {
+			dev_err(device->dev,
+				     "Runtime PM: Unable to wake up the device, rc = %d\n",
+				     result);
+			return result;
+		}
 	}
 	result = 0;
 
@@ -1491,7 +1494,8 @@ err:
 	if (result) {
 		filep->private_data = NULL;
 		kfree(dev_priv);
-		pm_runtime_put(&device->pdev->dev);
+		if (device->pwrctrl.gx_gdsc || device->pwrctrl.cx_gdsc)
+			pm_runtime_put(&device->pdev->dev);
 	}
 	return result;
 }
@@ -3335,7 +3339,7 @@ static int verify_secure_access(struct kgsl_device *device,
 
 	if (mem_buf_dma_buf_copy_vmperm(dmabuf, (int **)&vmid_list,
 		(int **)&perms_list, (int *)&nelems)) {
-		dev_info(device->dev, "Skipped access check\n");
+		dev_dbg(device->dev, "Skipped access check\n");
 		return 0;
 	}
 
