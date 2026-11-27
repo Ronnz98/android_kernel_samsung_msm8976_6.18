@@ -62,6 +62,17 @@ struct mmc_ioc_multi_cmd {
 };
 
 #define MMC_IOC_CMD _IOWR(MMC_BLOCK_MAJOR, 0, struct mmc_ioc_cmd)
+
+/*
+ * Legacy Qualcomm 3.10 RPMB ioctl ABI used by vendor librpmb.so (qseecomd):
+ * passes up to 3 back-to-back mmc_ioc_cmd entries at ioctl nr 0 (size 0xd8).
+ */
+#define MMC_IOC_MAX_RPMB_CMD	3
+struct mmc_ioc_rpmb {
+	struct mmc_ioc_cmd cmds[MMC_IOC_MAX_RPMB_CMD];
+};
+#define MMC_IOC_RPMB_CMD _IOWR(MMC_BLOCK_MAJOR, 0, struct mmc_ioc_rpmb)
+
 /*
  * MMC_IOC_MULTI_CMD: Used to send an array of MMC commands described by
  *	the structure mmc_ioc_multi_cmd. The MMC driver will issue all
