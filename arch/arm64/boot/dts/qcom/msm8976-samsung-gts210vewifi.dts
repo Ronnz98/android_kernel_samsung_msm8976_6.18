@@ -165,6 +165,9 @@
 			reg = <0x28>;
 			samsung,iio-name = "sx9310_grip_wifi";
 
+			vdd-supply = <&pm8950_l10>;
+			svdd-supply = <&pm8950_l6>;
+
 			interrupts-extended = <&tlmm 107 IRQ_TYPE_LEVEL_LOW>;
 			#io-channel-cells = <1>;
 
@@ -357,15 +360,23 @@
 
 		interrupts-extended = <&tlmm 142 IRQ_TYPE_EDGE_RISING>;
 		st,drdy-int-pin = <1>;
+		mount-matrix = "0", "-1", "0",
+			       "-1", "0", "0",
+			       "0", "0", "-1";
 
 		pinctrl-0 = <&lsm6ds3_int_default>;
 		pinctrl-names = "default";
 	};
 
 	magnetometer@2e {
-		compatible = "yamaha,yas537";
+		compatible = "yamaha,yas539";
 		reg = <0x2e>;
 		samsung,iio-name = "yas_magnetometer";
+		mount-matrix = "0", "-1", "0",
+			       "1", "0", "0",
+			       "0", "0", "1";
+		vdd-supply = <&pm8950_l10>;
+		iovdd-supply = <&pm8950_l6>;
 	};
 };
 
@@ -809,6 +820,7 @@
 		pins = "gpio54", "gpio55";
 		function = "gpio";
 		drive-strength = <2>;
+		input-enable;
 		bias-disable;
 	};
 

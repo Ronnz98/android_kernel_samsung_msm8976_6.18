@@ -62,6 +62,7 @@
 		light-sensor@1c {
 			compatible = "liteon,cs5032", "cs5032";
 			reg = <0x1c>;
+			vdd-supply = <&pm8950_l10>;
 		};
 	};
 
@@ -178,6 +179,7 @@
 		pins = "gpio139", "gpio141";
 		function = "gpio";
 		drive-strength = <2>;
+		input-enable;
 		bias-disable;
 	};
 
