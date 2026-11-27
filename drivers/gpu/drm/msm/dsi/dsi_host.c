@@ -406,6 +406,16 @@ int dsi_link_clk_set_rate_6g(struct msm_dsi_host *msm_host)
 		return ret;
 	}
 
+	/*
+	 * Ensure exact byte_clk rate is programmed even if OPP rounded up to
+	 * a voltage corner ceiling or skipped clk_set_rate on an unchanged OPP.
+	 */
+	ret = clk_set_rate(msm_host->byte_clk, msm_host->byte_clk_rate);
+	if (ret) {
+		pr_err("%s: Failed to set rate byte clk, %d\n", __func__, ret);
+		return ret;
+	}
+
 	ret = clk_set_rate(msm_host->pixel_clk, msm_host->pixel_clk_rate);
 	if (ret) {
 		pr_err("%s: Failed to set rate pixel clk, %d\n", __func__, ret);
@@ -2336,7 +2346,8 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 	 * mdp clock need to be enabled to receive dsi interrupt
 	 */
 	pm_runtime_get_sync(&msm_host->pdev->dev);
-	cfg_hnd->ops->link_clk_set_rate(msm_host);
+	if (!msm_host->power_on)
+		cfg_hnd->ops->link_clk_set_rate(msm_host);
 	cfg_hnd->ops->link_clk_enable(msm_host);
 
 	/*
@@ -2390,8 +2401,18 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
 	    (DSI_CTRL_CMD_MODE_EN | DSI_CTRL_ENABLE))
 		dsi_write(msm_host, REG_DSI_CTRL, msm_host->dma_cmd_ctrl_restore);
 
-	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM))
+	if (!(msg->flags & MIPI_DSI_MSG_USE_LPM)) {
+		if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO)) {
+			u32 st;
+
+			readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0,
+					   st,
+					   !(st & (DSI_STATUS0_CMD_MODE_MDP_BUSY |
+						   DSI_STATUS0_CMD_MODE_DMA_BUSY)),
+					   100, 20000);
+		}
 		dsi_set_tx_power_mode(1, msm_host);
+	}
 
 	/* TODO: unvote for bus bandwidth */
 
