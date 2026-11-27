@@ -115,7 +115,7 @@ CONFIG_SEC_JACK=y
 CONFIG_QCOM_Q6V5_MSS=m
 
 # Mainline Venus V4L2 codec ("qcom,msm8976-venus" in venus/core.c)
-CONFIG_VIDEO_QCOM_VENUS=m
+CONFIG_VIDEO_QCOM_VENUS=y
 
 # Silence GKI_HIDDEN_DRM_CONFIGS -> DRM_MIPI_DSI unmet-dep warning with DRM disabled
 # CONFIG_GKI_HIDDEN_DRM_CONFIGS is not set
