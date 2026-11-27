@@ -56,6 +56,10 @@ struct mdp5_kms {
 	struct clk *tbu_rt_clk;
 	struct clk *vsync_clk;
 
+	struct icc_path *path0;
+	struct icc_path *path1;
+	struct icc_path *path_rot;
+
 	/*
 	 * lock to protect access to global resources: ie., following register:
 	 *	- REG_MDP5_DISP_INTF_SEL

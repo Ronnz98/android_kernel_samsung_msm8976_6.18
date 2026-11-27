@@ -932,7 +932,21 @@ fail:
 	return ret;
 }
 
-static int mdp5_setup_interconnect(struct platform_device *pdev)
+static void mdp5_set_icc_bw(struct mdp5_kms *mdp5_kms, bool enable)
+{
+	u32 avg = enable ? MBps_to_icc(3200) : 0;
+	u32 peak = enable ? MBps_to_icc(6400) : 0;
+
+	if (!IS_ERR_OR_NULL(mdp5_kms->path0))
+		icc_set_bw(mdp5_kms->path0, avg, peak);
+	if (!IS_ERR_OR_NULL(mdp5_kms->path1))
+		icc_set_bw(mdp5_kms->path1, avg, peak);
+	if (!IS_ERR_OR_NULL(mdp5_kms->path_rot))
+		icc_set_bw(mdp5_kms->path_rot, 0, peak);
+}
+
+static int mdp5_setup_interconnect(struct platform_device *pdev,
+				   struct mdp5_kms *mdp5_kms)
 {
 	struct icc_path *path0 = msm_icc_get(&pdev->dev, "mdp0-mem");
 	struct icc_path *path1 = msm_icc_get(&pdev->dev, "mdp1-mem");
@@ -952,12 +966,11 @@ static int mdp5_setup_interconnect(struct platform_device *pdev)
 		return 0;
 	}
 
-	icc_set_bw(path0, MBps_to_icc(3200), MBps_to_icc(6400));
+	mdp5_kms->path0 = path0;
+	mdp5_kms->path1 = IS_ERR(path1) ? NULL : path1;
+	mdp5_kms->path_rot = IS_ERR(path_rot) ? NULL : path_rot;
 
-	if (!IS_ERR_OR_NULL(path1))
-		icc_set_bw(path1, MBps_to_icc(3200), MBps_to_icc(6400));
-	if (!IS_ERR_OR_NULL(path_rot))
-		icc_set_bw(path_rot, 0, MBps_to_icc(6400));
+	mdp5_set_icc_bw(mdp5_kms, true);
 
 	return 0;
 }
@@ -976,7 +989,7 @@ static int mdp5_dev_probe(struct platform_device *pdev)
 	if (!mdp5_kms)
 		return -ENOMEM;
 
-	ret = mdp5_setup_interconnect(pdev);
+	ret = mdp5_setup_interconnect(pdev, mdp5_kms);
 	if (ret)
 		return ret;
 
@@ -1034,10 +1047,14 @@ static __maybe_unused int mdp5_runtime_suspend(struct device *dev)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct msm_drm_private *priv = platform_get_drvdata(pdev);
 	struct mdp5_kms *mdp5_kms = to_mdp5_kms(to_mdp_kms(priv->kms));
+	int ret;
 
 	DBG("");
 
-	return mdp5_disable(mdp5_kms);
+	ret = mdp5_disable(mdp5_kms);
+	mdp5_set_icc_bw(mdp5_kms, false);
+	dev_pm_opp_set_rate(dev, 0);
+	return ret;
 }
 
 static __maybe_unused int mdp5_runtime_resume(struct device *dev)
@@ -1045,8 +1062,17 @@ static __maybe_unused int mdp5_runtime_resume(struct device *dev)
 	struct platform_device *pdev = to_platform_device(dev);
 	struct msm_drm_private *priv = platform_get_drvdata(pdev);
 	struct mdp5_kms *mdp5_kms = to_mdp5_kms(to_mdp_kms(priv->kms));
+	struct mdp5_cfg_handler *cfg = mdp5_kms->cfg;
 
 	DBG("");
+
+	mdp5_set_icc_bw(mdp5_kms, true);
+	if (cfg) {
+		const struct mdp5_cfg *config = mdp5_cfg_get_config(cfg);
+
+		if (dev_pm_opp_set_rate(dev, config->hw->max_clk))
+			clk_set_rate(mdp5_kms->core_clk, config->hw->max_clk);
+	}
 
 	return mdp5_enable(mdp5_kms);
 }
