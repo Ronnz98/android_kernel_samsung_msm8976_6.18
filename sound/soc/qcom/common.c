@@ -118,7 +118,8 @@ int qcom_snd_parse_of(struct snd_soc_card *card)
 			goto err;
 		}
 
-		link->id = args.args[0];
+		if (of_property_read_u32(np, "qcom,pcm-id", &link->id))
+			link->id = args.args[0];
 
 		if (platform) {
 			link->platforms->of_node = of_parse_phandle(platform,

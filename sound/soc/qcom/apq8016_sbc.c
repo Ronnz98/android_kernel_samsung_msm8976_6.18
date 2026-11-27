@@ -15,8 +15,10 @@
 #include <sound/jack.h>
 #include <sound/soc.h>
 #include <uapi/linux/input-event-codes.h>
+#include <linux/string.h>
 #include <dt-bindings/sound/apq8016-lpass.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
+#include "../codecs/rt5659.h"
 #include "common.h"
 #include "qdsp6/q6afe.h"
 
@@ -31,6 +33,7 @@ struct apq8016_sbc_data {
 	int mi2s_clk_count[MI2S_COUNT];
 };
 
+#define MIC_CTRL_QUA_SCLK_EN		BIT(25)
 #define MIC_CTRL_TER_WS_SLAVE_SEL	BIT(21)
 #define MIC_CTRL_QUA_WS_SLAVE_SEL_10	BIT(17)
 #define MIC_CTRL_TLMM_SCLK_EN		BIT(1)
@@ -43,6 +46,7 @@ struct apq8016_sbc_data {
 #define SPKR_CTL_TLMM_WS_EN_SEL_MASK	GENMASK(19, 18)
 #define SPKR_CTL_TLMM_WS_EN_SEL_SEC	BIT(18)
 #define DEFAULT_MCLK_RATE		9600000
+#define RT5659_MCLK_RATE		24000000
 #define MI2S_BCLK_RATE			1536000
 
 static struct snd_soc_jack_pin apq8016_sbc_jack_pins[] = {
@@ -72,8 +76,9 @@ static int apq8016_dai_init(struct snd_soc_pcm_runtime *rtd, int mi2s)
 		break;
 
 	case MI2S_QUATERNARY:
-		/* Configure the Quat MI2S to TLMM */
-		writel(readl(pdata->mic_iomux) | MIC_CTRL_QUA_WS_SLAVE_SEL_10 |
+		/* Configure the Quat MI2S to TLMM (0x02020002 on MSM8976) */
+		writel(readl(pdata->mic_iomux) | MIC_CTRL_QUA_SCLK_EN |
+			MIC_CTRL_QUA_WS_SLAVE_SEL_10 |
 			MIC_CTRL_TLMM_SCLK_EN,
 			pdata->mic_iomux);
 		break;
@@ -127,6 +132,8 @@ static int apq8016_dai_init(struct snd_soc_pcm_runtime *rtd, int mi2s)
 	}
 
 	for_each_rtd_codec_dais(rtd, i, codec_dai) {
+		if (!strcmp(codec_dai->name, "rt5659-aif1"))
+			continue;
 
 		component = codec_dai->component;
 		/* Set default mclk for internal codec */
@@ -202,8 +209,11 @@ static int msm8916_qdsp6_startup(struct snd_pcm_substream *substream)
 	if (mi2s < 0)
 		return mi2s;
 
-	if (++data->mi2s_clk_count[mi2s] > 1)
-		return 0;
+	if (mi2s == MI2S_QUATERNARY) {
+		writel(readl(data->mic_iomux) | MIC_CTRL_QUA_SCLK_EN |
+		       MIC_CTRL_QUA_WS_SLAVE_SEL_10 | MIC_CTRL_TLMM_SCLK_EN,
+		       data->mic_iomux);
+	}
 
 	ret = snd_soc_dai_set_sysclk(cpu_dai, LPAIF_BIT_CLK, MI2S_BCLK_RATE, 0);
 	if (ret)
@@ -215,7 +225,6 @@ static void msm8916_qdsp6_shutdown(struct snd_pcm_substream *substream)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct snd_soc_card *card = rtd->card;
-	struct apq8016_sbc_data *data = snd_soc_card_get_drvdata(card);
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	int mi2s, ret;
 
@@ -223,17 +232,54 @@ static void msm8916_qdsp6_shutdown(struct snd_pcm_substream *substream)
 	if (mi2s < 0)
 		return;
 
-	if (--data->mi2s_clk_count[mi2s] > 0)
-		return;
-
 	ret = snd_soc_dai_set_sysclk(cpu_dai, LPAIF_BIT_CLK, 0, 0);
 	if (ret)
 		dev_err(card->dev, "Failed to disable LPAIF bit clk: %d\n", ret);
 }
 
+static int msm8916_qdsp6_hw_params(struct snd_pcm_substream *substream,
+				   struct snd_pcm_hw_params *params)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_card *card = rtd->card;
+	struct snd_soc_dai *codec_dai;
+	unsigned int pll_out = params_rate(params) * 512;
+	int i, ret;
+
+	for_each_rtd_codec_dais(rtd, i, codec_dai) {
+		if (strcmp(codec_dai->name, "rt5659-aif1"))
+			continue;
+
+		ret = snd_soc_dai_set_fmt(codec_dai, SND_SOC_DAIFMT_I2S |
+					  SND_SOC_DAIFMT_NB_NF |
+					  SND_SOC_DAIFMT_CBC_CFC);
+		if (ret < 0) {
+			dev_err(card->dev, "Failed to set rt5659 fmt: %d\n", ret);
+			return ret;
+		}
+
+		ret = snd_soc_dai_set_pll(codec_dai, 0, RT5659_PLL1_S_MCLK,
+					  RT5659_MCLK_RATE, pll_out);
+		if (ret < 0) {
+			dev_err(card->dev, "Failed to set rt5659 pll: %d\n", ret);
+			return ret;
+		}
+
+		ret = snd_soc_dai_set_sysclk(codec_dai, RT5659_SCLK_S_PLL1,
+					     pll_out, SND_SOC_CLOCK_IN);
+		if (ret < 0) {
+			dev_err(card->dev, "Failed to set rt5659 sysclk: %d\n", ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 static const struct snd_soc_ops msm8916_qdsp6_be_ops = {
 	.startup = msm8916_qdsp6_startup,
 	.shutdown = msm8916_qdsp6_shutdown,
+	.hw_params = msm8916_qdsp6_hw_params,
 };
 
 static int msm8916_qdsp6_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
@@ -272,13 +318,24 @@ static void msm8916_qdsp6_add_ops(struct snd_soc_card *card)
 static const struct snd_kcontrol_new apq8016_sbc_snd_controls[] = {
 	SOC_DAPM_PIN_SWITCH("Headphone Jack"),
 	SOC_DAPM_PIN_SWITCH("Mic Jack"),
+	SOC_DAPM_PIN_SWITCH("HP"),
+	SOC_DAPM_PIN_SWITCH("SPK"),
+	SOC_DAPM_PIN_SWITCH("RCV"),
+	SOC_DAPM_PIN_SWITCH("Main Mic"),
+	SOC_DAPM_PIN_SWITCH("Sub Mic"),
+	SOC_DAPM_PIN_SWITCH("Headset Mic"),
 };
 
 static const struct snd_soc_dapm_widget apq8016_sbc_dapm_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone Jack", NULL),
 	SND_SOC_DAPM_MIC("Mic Jack", NULL),
+	SND_SOC_DAPM_HP("HP", NULL),
+	SND_SOC_DAPM_SPK("SPK", NULL),
+	SND_SOC_DAPM_SPK("RCV", NULL),
 	SND_SOC_DAPM_MIC("Handset Mic", NULL),
 	SND_SOC_DAPM_MIC("Headset Mic", NULL),
+	SND_SOC_DAPM_MIC("Main Mic", NULL),
+	SND_SOC_DAPM_MIC("Sub Mic", NULL),
 	SND_SOC_DAPM_MIC("Secondary Mic", NULL),
 	SND_SOC_DAPM_MIC("Digital Mic1", NULL),
 	SND_SOC_DAPM_MIC("Digital Mic2", NULL),
