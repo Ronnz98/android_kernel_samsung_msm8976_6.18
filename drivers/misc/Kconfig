@@ -700,5 +700,14 @@ config SEC_JACK
 	  Support for Samsung GPIO + VADC headset jack and inline button
 	  detection (/sys/class/audio/earjack).
 
+config QCOM_QSEECOM_LEGACY
+	tristate "Qualcomm legacy /dev/qseecom + /dev/ion userspace interface"
+	depends on QCOM_SCM && DMA_SHARED_BUFFER
+	default y if ARCH_QCOM
+	help
+	  Provides /dev/qseecom and /dev/ion character devices compatible with
+	  Qualcomm QSEECOM userspace (qseecomd, libQSEEComAPI.so, librpmb.so,
+	  and TrustZone fingerprint/keymaster applets) on MSM8976.
+
 source "drivers/misc/rp1/Kconfig"
 endmenu

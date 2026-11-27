@@ -78,5 +78,6 @@ obj-y				+= amd-sbi/
 obj-$(CONFIG_MISC_RP1)		+= rp1/
 obj-$(CONFIG_PKVM_SMC_FILTER)	+= pkvm-smc/
 obj-$(CONFIG_SEC_SYSFS)		+= sec_sysfs.o
+obj-$(CONFIG_QCOM_QSEECOM_LEGACY)	+= qseecom_msm8976.o
 obj-$(CONFIG_SEC_JACK)		+= sec_jack.o
 obj-$(CONFIG_PKVM_IOMMU_TEMPLATE)  += pkvm-iommu-temp/
