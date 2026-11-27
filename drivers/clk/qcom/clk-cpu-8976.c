@@ -9,6 +9,7 @@
 
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -21,6 +22,9 @@
 #include "clk-regmap.h"
 #include "clk-regmap-mux-div.h"
 
+#define CPUCC_CMD_RCGR		0x0
+#define CPUCC_CMD_RCGR_UPDATE	BIT(0)
+#define CPUCC_CFG_RCGR		0x4
 #define CPUCC_CBCR		0x8
 #define CPUCC_CBCR_EN		BIT(0)
 
@@ -137,24 +141,53 @@ static int cpucc_register_cluster(struct device *dev, struct regmap *regmap,
 		return dev_err_probe(dev, ret, "notifier for %s failed\n",
 				     mux_names[id]);
 
+	/*
+	 * Like the stock 3.10 early_initcall (cpu_clock_a72_init), start the
+	 * Cortex-A72 cluster on GPLL0 (800 MHz, div=1) and enable its core
+	 * branch BEFORE registering with CCF so get_parent/recalc_rate read a
+	 * valid source instead of src=0 (rate=0), which breaks cpufreq-dt.
+	 */
+	if (id == CPUCC_A72) {
+		u32 val;
+		int count;
+
+		ret = regmap_update_bits(regmap, CPUCC_CFG_RCGR,
+					 GENMASK(10, 8) | GENMASK(4, 0),
+					 (SRC_GPLL0 << 8) | 1);
+		if (ret)
+			return ret;
+
+		ret = regmap_update_bits(regmap, CPUCC_CMD_RCGR,
+					 CPUCC_CMD_RCGR_UPDATE,
+					 CPUCC_CMD_RCGR_UPDATE);
+		if (ret)
+			return ret;
+
+		for (count = 500; count > 0; count--) {
+			ret = regmap_read(regmap, CPUCC_CMD_RCGR, &val);
+			if (ret)
+				return ret;
+			if (!(val & CPUCC_CMD_RCGR_UPDATE))
+				break;
+			udelay(1);
+		}
+		if (!count) {
+			dev_err(dev, "a72mux: RCG did not update\n");
+			return -EBUSY;
+		}
+
+		regmap_update_bits(regmap, CPUCC_CBCR, CPUCC_CBCR_EN,
+				   CPUCC_CBCR_EN);
+		cl->md.src = SRC_GPLL0;
+		cl->md.div = 1;
+	}
+
 	ret = devm_clk_register_regmap(dev, &cl->md.clkr);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register %s\n",
 				     mux_names[id]);
 
 	data->hws[id] = &cl->md.clkr.hw;
-
-	/*
-	 * Like the stock kernel, start the Cortex-A72 cluster at the rate of
-	 * GPLL0 and enable its core branch clock.
-	 */
-	if (id == CPUCC_A72) {
-		ret = mux_div_set_src_div(&cl->md, SRC_GPLL0, 1);
-		if (ret)
-			return ret;
-		regmap_update_bits(regmap, CPUCC_CBCR, CPUCC_CBCR_EN,
-				   CPUCC_CBCR_EN);
-	}
 
 	return 0;
 }
