@@ -201,10 +201,22 @@ static int system_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 		invalidate_kernel_vmap_range(buffer->vaddr, buffer->len);
 
 	if (!buffer->uncached) {
+		bool synced = false;
+
 		list_for_each_entry(a, &buffer->attachments, list) {
-			if (!a->mapped)
+			if (!a->mapped || dev_is_dma_coherent(a->dev))
 				continue;
 			dma_sync_sgtable_for_cpu(a->dev, &a->table, direction);
+			synced = true;
+			break;
+		}
+		if (!synced) {
+			struct device *heap_dev = dma_heap_get_dev(buffer->heap);
+
+			if (!dma_map_sgtable(heap_dev, &buffer->sg_table,
+					     direction, DMA_ATTR_SKIP_CPU_SYNC))
+				dma_unmap_sgtable(heap_dev, &buffer->sg_table,
+						  direction, 0);
 		}
 	}
 	mutex_unlock(&buffer->lock);
@@ -224,10 +236,22 @@ static int system_heap_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 		flush_kernel_vmap_range(buffer->vaddr, buffer->len);
 
 	if (!buffer->uncached) {
+		bool synced = false;
+
 		list_for_each_entry(a, &buffer->attachments, list) {
-			if (!a->mapped)
+			if (!a->mapped || dev_is_dma_coherent(a->dev))
 				continue;
 			dma_sync_sgtable_for_device(a->dev, &a->table, direction);
+			synced = true;
+			break;
+		}
+		if (!synced) {
+			struct device *heap_dev = dma_heap_get_dev(buffer->heap);
+
+			if (!dma_map_sgtable(heap_dev, &buffer->sg_table,
+					     direction, 0))
+				dma_unmap_sgtable(heap_dev, &buffer->sg_table,
+						  direction, DMA_ATTR_SKIP_CPU_SYNC);
 		}
 	}
 	mutex_unlock(&buffer->lock);
@@ -348,13 +372,140 @@ static void system_heap_dma_buf_release(struct dma_buf *dmabuf)
 	kfree(buffer);
 }
 
+static void system_heap_sync_partial(struct system_heap_buffer *buffer,
+				     struct dma_heap_attachment *a,
+				     enum dma_data_direction direction,
+				     unsigned int offset, unsigned int len,
+				     bool for_cpu)
+{
+	struct scatterlist *sg;
+	dma_addr_t base_iova;
+	size_t pos = 0;
+	int i;
+
+	if (a->table.nents != 1) {
+		if (for_cpu)
+			dma_sync_sgtable_for_cpu(a->dev, &a->table, direction);
+		else
+			dma_sync_sgtable_for_device(a->dev, &a->table, direction);
+		return;
+	}
+
+	base_iova = sg_dma_address(a->table.sgl);
+	for_each_sgtable_sg(&buffer->sg_table, sg, i) {
+		size_t sg_end = pos + sg->length;
+
+		if (sg_end <= offset) {
+			pos = sg_end;
+			continue;
+		}
+		if (pos >= (size_t)offset + len)
+			break;
+
+		{
+			size_t start = max_t(size_t, offset, pos);
+			size_t end = min_t(size_t, (size_t)offset + len, sg_end);
+
+			if (for_cpu)
+				dma_sync_single_for_cpu(a->dev,
+							base_iova + start,
+							end - start, direction);
+			else
+				dma_sync_single_for_device(a->dev,
+							   base_iova + start,
+							   end - start, direction);
+		}
+		pos = sg_end;
+	}
+}
+
+static int system_heap_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
+							enum dma_data_direction direction,
+							unsigned int offset,
+							unsigned int len)
+{
+	struct system_heap_buffer *buffer = dmabuf->priv;
+	struct dma_heap_attachment *a;
+
+	if ((size_t)offset + len > buffer->len)
+		return -EINVAL;
+
+	mutex_lock(&buffer->lock);
+	if (buffer->vmap_cnt)
+		invalidate_kernel_vmap_range(buffer->vaddr + offset, len);
+
+	if (!buffer->uncached) {
+		bool synced = false;
+
+		list_for_each_entry(a, &buffer->attachments, list) {
+			if (!a->mapped)
+				continue;
+			system_heap_sync_partial(buffer, a, direction,
+						 offset, len, true);
+			synced = true;
+		}
+		if (!synced) {
+			struct device *heap_dev = dma_heap_get_dev(buffer->heap);
+
+			if (!dma_map_sgtable(heap_dev, &buffer->sg_table,
+					     direction, DMA_ATTR_SKIP_CPU_SYNC))
+				dma_unmap_sgtable(heap_dev, &buffer->sg_table,
+						  direction, 0);
+		}
+	}
+	mutex_unlock(&buffer->lock);
+
+	return 0;
+}
+
+static int system_heap_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
+						      enum dma_data_direction direction,
+						      unsigned int offset,
+						      unsigned int len)
+{
+	struct system_heap_buffer *buffer = dmabuf->priv;
+	struct dma_heap_attachment *a;
+
+	if ((size_t)offset + len > buffer->len)
+		return -EINVAL;
+
+	mutex_lock(&buffer->lock);
+	if (buffer->vmap_cnt)
+		flush_kernel_vmap_range(buffer->vaddr + offset, len);
+
+	if (!buffer->uncached) {
+		bool synced = false;
+
+		list_for_each_entry(a, &buffer->attachments, list) {
+			if (!a->mapped)
+				continue;
+			system_heap_sync_partial(buffer, a, direction,
+						 offset, len, false);
+			synced = true;
+		}
+		if (!synced) {
+			struct device *heap_dev = dma_heap_get_dev(buffer->heap);
+
+			if (!dma_map_sgtable(heap_dev, &buffer->sg_table,
+					     direction, 0))
+				dma_unmap_sgtable(heap_dev, &buffer->sg_table,
+						  direction, DMA_ATTR_SKIP_CPU_SYNC);
+		}
+	}
+	mutex_unlock(&buffer->lock);
+
+	return 0;
+}
+
 static const struct dma_buf_ops system_heap_buf_ops = {
 	.attach = system_heap_attach,
 	.detach = system_heap_detach,
 	.map_dma_buf = system_heap_map_dma_buf,
 	.unmap_dma_buf = system_heap_unmap_dma_buf,
 	.begin_cpu_access = system_heap_dma_buf_begin_cpu_access,
+	.begin_cpu_access_partial = system_heap_dma_buf_begin_cpu_access_partial,
 	.end_cpu_access = system_heap_dma_buf_end_cpu_access,
+	.end_cpu_access_partial = system_heap_dma_buf_end_cpu_access_partial,
 	.mmap = system_heap_mmap,
 	.vmap = system_heap_vmap,
 	.vunmap = system_heap_vunmap,
@@ -528,6 +679,7 @@ static int __init system_heap_create(void)
 	sys_heap = dma_heap_add(&exp_info);
 	if (IS_ERR(sys_heap))
 		return PTR_ERR(sys_heap);
+	dma_coerce_mask_and_coherent(dma_heap_get_dev(sys_heap), DMA_BIT_MASK(64));
 
 	exp_info.name = "system-uncached";
 	exp_info.ops = &system_uncached_heap_ops;
