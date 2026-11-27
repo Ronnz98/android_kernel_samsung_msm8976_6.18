@@ -45,6 +45,7 @@
 	display_panel: panel@0 {
 		compatible = "samsung,ana38401-ams968hh01";
 		reg = <0>;
+		rotation = <270>;
 
 		vdd-supply = <&pm8950_l17>;
 		vddio-supply = <&pm8950_l6>;
