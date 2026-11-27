@@ -17,8 +17,10 @@
 #include <linux/dma-direction.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/clk.h>
 #include <linux/iommu.h>
 #include <linux/dma-mapping.h>
+#include <linux/pm_runtime.h>
 #include "cam_smmu_api.h"
 
 #define BYTE_SIZE 8
@@ -58,6 +60,8 @@ enum cam_smmu_buf_state {
 struct cam_context_bank_info {
 	struct device *dev;
 	struct iommu_domain *domain;
+	struct clk_bulk_data *clks;
+	int num_clks;
 	dma_addr_t va_start;
 	size_t va_len;
 	const char *name;
@@ -323,15 +327,46 @@ static int cam_smmu_create_iommu_handle(int idx)
 static int cam_smmu_attach_device(int idx)
 {
 	struct cam_context_bank_info *cb = &iommu_cb_set.cb_info[idx];
+	int rc;
 
 	if (!cb->dev)
 		return -ENODEV;
+
+	if (cb->num_clks > 0) {
+		rc = clk_bulk_prepare_enable(cb->num_clks, cb->clks);
+		if (rc) {
+			pr_err("cam_smmu: failed to enable TBU clocks for %s: %d\n",
+			       cb->name, rc);
+			return rc;
+		}
+	}
+
+	if (cb->domain) {
+		rc = pm_runtime_resume_and_get(cb->dev);
+		if (rc < 0) {
+			pr_err("cam_smmu: pm_runtime_resume_and_get failed for %s: %d\n",
+			       cb->name, rc);
+			if (cb->num_clks > 0)
+				clk_bulk_disable_unprepare(cb->num_clks, cb->clks);
+			return rc;
+		}
+	}
+
 	return 0;
 }
 
 static void cam_smmu_detach_device(int idx)
 {
-	(void)idx;
+	struct cam_context_bank_info *cb = &iommu_cb_set.cb_info[idx];
+
+	if (!cb->dev)
+		return;
+
+	if (cb->domain)
+		pm_runtime_put_sync(cb->dev);
+
+	if (cb->num_clks > 0)
+		clk_bulk_disable_unprepare(cb->num_clks, cb->clks);
 }
 
 static int cam_smmu_create_add_handle_in_table(char *name,
@@ -854,8 +889,17 @@ static int cam_smmu_setup_cb(struct cam_context_bank_info *cb,
 		pr_warn("cam_smmu: failed to set 32-bit DMA mask for %s (%d)\n",
 			cb->name, rc);
 
+	rc = devm_clk_bulk_get_all(dev, &cb->clks);
+	if (rc < 0) {
+		pr_err("cam_smmu: failed to get clocks for %s: %d\n",
+		       cb->name, rc);
+		return rc;
+	}
+	cb->num_clks = rc;
+
 	cb->domain = iommu_get_domain_for_dev(dev);
 	if (cb->domain) {
+		pm_runtime_enable(dev);
 		iommu_set_fault_handler(cb->domain,
 				cam_smmu_iommu_fault_handler,
 				(void *)cb->name);
