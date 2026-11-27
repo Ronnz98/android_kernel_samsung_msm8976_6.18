@@ -19,9 +19,10 @@
 #define ASM_CLIENT_EVENT_CMD_RUN_DONE		0x1008
 #define ASM_CLIENT_EVENT_DATA_WRITE_DONE	0x1009
 #define ASM_CLIENT_EVENT_DATA_READ_DONE		0x100a
-#define ASM_WRITE_TOKEN_MASK			GENMASK(15, 0)
-#define ASM_WRITE_TOKEN_LEN_MASK		GENMASK(31, 16)
-#define ASM_WRITE_TOKEN_LEN_SHIFT		16
+#define ASM_WRITE_TOKEN_MASK			GENMASK(7, 0)
+#define ASM_WRITE_TOKEN_LEN_MASK		GENMASK(31, 8)
+#define ASM_WRITE_TOKEN_LEN_SHIFT		8
+#define ASM_WRITE_TOKEN_OFFSET			0xff
 
 enum {
 	LEGACY_PCM_MODE = 0,
@@ -97,6 +98,9 @@ struct audio_client *q6asm_audio_client_alloc(struct device *dev,
 void q6asm_audio_client_free(struct audio_client *ac);
 int q6asm_write_async(struct audio_client *ac, uint32_t stream_id, uint32_t len,
 		      uint32_t msw_ts, uint32_t lsw_ts, uint32_t wflags);
+int q6asm_write_async_offset(struct audio_client *ac, uint32_t stream_id,
+			     uint32_t len, uint32_t offset, uint32_t msw_ts,
+			     uint32_t lsw_ts, uint32_t wflags);
 int q6asm_open_write(struct audio_client *ac, uint32_t stream_id,
 		     uint32_t format, u32 codec_profile,
 		     uint16_t bits_per_sample, bool is_gapless);
@@ -140,6 +144,8 @@ int q6asm_stream_remove_initial_silence(struct audio_client *ac,
 int q6asm_stream_remove_trailing_silence(struct audio_client *ac,
 					 uint32_t stream_id,
 					 uint32_t trailing_samples);
+int q6asm_set_lrgain(struct audio_client *ac, uint32_t stream_id,
+		     uint16_t left_gain, uint16_t right_gain);
 int q6asm_cmd(struct audio_client *ac, uint32_t stream_id,  int cmd);
 int q6asm_cmd_nowait(struct audio_client *ac, uint32_t stream_id,  int cmd);
 int q6asm_get_session_id(struct audio_client *c);

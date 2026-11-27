@@ -1129,6 +1129,8 @@ static const struct snd_soc_component_driver msm_soc_routing_component = {
 	.num_dapm_routes = ARRAY_SIZE(intercon),
 	.read = q6routing_reg_read,
 	.write = q6routing_reg_write,
+	.use_dai_pcm_id = true,
+	.be_pcm_base = 32,
 };
 
 static int q6pcm_routing_probe(struct platform_device *pdev)

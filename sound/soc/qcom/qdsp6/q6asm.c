@@ -28,8 +28,12 @@
 #define ASM_DATA_CMD_EOS			0x00010BDB
 #define ASM_DATA_EVENT_RENDERED_EOS		0x00010C1C
 #define ASM_NULL_POPP_TOPOLOGY			0x00010C68
+#define ASM_DEFAULT_POPP_TOPOLOGY		0x00010BE4
 #define ASM_STREAM_CMD_FLUSH_READBUFS		0x00010C09
 #define ASM_STREAM_CMD_SET_ENCDEC_PARAM		0x00010C10
+#define ASM_STREAM_CMD_SET_PP_PARAMS_V2		0x00010DA1
+#define ASM_MODULE_ID_VOL_CTRL			0x00010BFE
+#define ASM_PARAM_ID_VOL_CTRL_LR_CHANNEL_GAIN	0x00010C00
 #define ASM_STREAM_POSTPROC_TOPO_ID_NONE	0x00010C68
 #define ASM_CMD_SHARED_MEM_MAP_REGIONS		0x00010D92
 #define ASM_CMDRSP_SHARED_MEM_MAP_REGIONS	0x00010D93
@@ -57,6 +61,7 @@
 
 
 #define ASM_LEGACY_STREAM_SESSION	0
+#define ASM_LOW_LATENCY_STREAM_SESSION	0x10000000
 /* Bit shift for the stream_perf_mode subfield. */
 #define ASM_SHIFT_STREAM_PERF_MODE_FLAG_IN_OPEN_READ              29
 #define ASM_END_POINT_DEVICE_MATRIX	0
@@ -641,6 +646,7 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 		case ASM_STREAM_CMD_OPEN_READ_V3:
 		case ASM_STREAM_CMD_OPEN_READWRITE_V2:
 		case ASM_STREAM_CMD_SET_ENCDEC_PARAM:
+		case ASM_STREAM_CMD_SET_PP_PARAMS_V2:
 		case ASM_DATA_CMD_MEDIA_FMT_UPDATE_V2:
 		case ASM_DATA_CMD_REMOVE_INITIAL_SILENCE:
 		case ASM_DATA_CMD_REMOVE_TRAILING_SILENCE:
@@ -692,15 +698,17 @@ static int32_t q6asm_stream_callback(struct apr_device *adev,
 				goto done;
 			}
 
-			phys = port->buf[token].phys;
+			if (token != ASM_WRITE_TOKEN_OFFSET) {
+				phys = port->buf[token].phys;
 
-			if (lower_32_bits(phys) != result->opcode ||
-			    upper_32_bits(phys) != result->status) {
-				dev_err(ac->dev, "Expected addr %pa\n",
-					&port->buf[token].phys);
-				spin_unlock_irqrestore(&ac->lock, flags);
-				ret = -EINVAL;
-				goto done;
+				if (lower_32_bits(phys) != result->opcode ||
+				    upper_32_bits(phys) != result->status) {
+					dev_err(ac->dev, "Expected addr %pa\n",
+						&port->buf[token].phys);
+					spin_unlock_irqrestore(&ac->lock, flags);
+					ret = -EINVAL;
+					goto done;
+				}
 			}
 			spin_unlock_irqrestore(&ac->lock, flags);
 		}
@@ -950,14 +958,18 @@ int q6asm_open_write(struct audio_client *ac, uint32_t stream_id,
 
 	pkt->hdr.opcode = ASM_STREAM_CMD_OPEN_WRITE_V3;
 	open->mode_flags = 0x00;
-	open->mode_flags |= ASM_LEGACY_STREAM_SESSION;
+	if (ac->perf_mode == LOW_LATENCY_PCM_MODE)
+		open->mode_flags |= ASM_LOW_LATENCY_STREAM_SESSION;
+	else
+		open->mode_flags |= ASM_LEGACY_STREAM_SESSION;
 	if (is_gapless)
 		open->mode_flags |= BIT(ASM_SHIFT_GAPLESS_MODE_FLAG);
 
 	/* source endpoint : matrix */
 	open->sink_endpointype = ASM_END_POINT_DEVICE_MATRIX;
 	open->bits_per_sample = bits_per_sample;
-	open->postprocopo_id = ASM_NULL_POPP_TOPOLOGY;
+	open->postprocopo_id = (format == FORMAT_LINEAR_PCM) ?
+		ASM_NULL_POPP_TOPOLOGY : ASM_DEFAULT_POPP_TOPOLOGY;
 
 	switch (format) {
 	case SND_AUDIOCODEC_MP3:
@@ -1388,6 +1400,59 @@ int q6asm_stream_remove_trailing_silence(struct audio_client *ac, uint32_t strea
 }
 EXPORT_SYMBOL_GPL(q6asm_stream_remove_trailing_silence);
 
+struct asm_stream_cmd_set_pp_params_v2 {
+	u32 data_payload_addr_lsw;
+	u32 data_payload_addr_msw;
+	u32 mem_map_handle;
+	u32 data_payload_size;
+} __packed;
+
+struct asm_stream_param_data_v2 {
+	u32 module_id;
+	u32 param_id;
+	u16 param_size;
+	u16 reserved;
+} __packed;
+
+struct asm_volume_ctrl_lr_chan_gain {
+	struct asm_stream_cmd_set_pp_params_v2 param;
+	struct asm_stream_param_data_v2 data;
+	u16 l_chan_gain;
+	u16 r_chan_gain;
+} __packed;
+
+int q6asm_set_lrgain(struct audio_client *ac, uint32_t stream_id,
+		     uint16_t left_gain, uint16_t right_gain)
+{
+	struct asm_volume_ctrl_lr_chan_gain *lrgain;
+	struct apr_pkt *pkt;
+	int pkt_size, rc;
+	void *p;
+
+	pkt_size = APR_HDR_SIZE + sizeof(*lrgain);
+	p = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	lrgain = p + APR_HDR_SIZE;
+	q6asm_add_hdr(ac, &pkt->hdr, pkt_size, true, stream_id);
+
+	pkt->hdr.opcode = ASM_STREAM_CMD_SET_PP_PARAMS_V2;
+	lrgain->param.data_payload_size = sizeof(*lrgain) - sizeof(lrgain->param);
+	lrgain->data.module_id = ASM_MODULE_ID_VOL_CTRL;
+	lrgain->data.param_id = ASM_PARAM_ID_VOL_CTRL_LR_CHANNEL_GAIN;
+	lrgain->data.param_size = sizeof(lrgain->l_chan_gain) +
+				  sizeof(lrgain->r_chan_gain);
+	lrgain->l_chan_gain = left_gain;
+	lrgain->r_chan_gain = right_gain;
+
+	rc = q6asm_ac_send_cmd_sync(ac, pkt);
+	kfree(pkt);
+	return rc;
+}
+EXPORT_SYMBOL_GPL(q6asm_set_lrgain);
+
 /**
  * q6asm_enc_cfg_blk_pcm_format_support() - setup pcm configuration for capture
  *
@@ -1627,6 +1692,53 @@ int q6asm_write_async(struct audio_client *ac, uint32_t stream_id, uint32_t len,
 	return rc;
 }
 EXPORT_SYMBOL_GPL(q6asm_write_async);
+
+int q6asm_write_async_offset(struct audio_client *ac, uint32_t stream_id,
+			     uint32_t len, uint32_t offset, uint32_t msw_ts,
+			     uint32_t lsw_ts, uint32_t wflags)
+{
+	struct asm_data_cmd_write_v2 *write;
+	struct audio_port_data *port;
+	phys_addr_t phys;
+	unsigned long flags;
+	struct apr_pkt *pkt;
+	int pkt_size;
+	int rc = 0;
+	void *p;
+
+	pkt_size = APR_HDR_SIZE + sizeof(*write);
+	p = kzalloc(pkt_size, GFP_ATOMIC);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	write = p + APR_HDR_SIZE;
+
+	spin_lock_irqsave(&ac->lock, flags);
+	port = &ac->port[SNDRV_PCM_STREAM_PLAYBACK];
+	q6asm_add_hdr(ac, &pkt->hdr, pkt_size, false, stream_id);
+
+	phys = port->buf[0].phys + offset;
+	pkt->hdr.token = ASM_WRITE_TOKEN_OFFSET | (len << ASM_WRITE_TOKEN_LEN_SHIFT);
+	pkt->hdr.opcode = ASM_DATA_CMD_WRITE_V2;
+	write->buf_addr_lsw = lower_32_bits(phys);
+	write->buf_addr_msw = upper_32_bits(phys);
+	write->buf_size = len;
+	write->seq_id = port->dsp_buf++;
+	write->timestamp_lsw = lsw_ts;
+	write->timestamp_msw = msw_ts;
+	write->mem_map_handle = port->mem_map_handle;
+	write->flags = wflags;
+
+	spin_unlock_irqrestore(&ac->lock, flags);
+	rc = apr_send_pkt(ac->adev, pkt);
+	if (rc == pkt_size)
+		rc = 0;
+
+	kfree(pkt);
+	return rc;
+}
+EXPORT_SYMBOL_GPL(q6asm_write_async_offset);
 
 static void q6asm_reset_buf_state(struct audio_client *ac)
 {
