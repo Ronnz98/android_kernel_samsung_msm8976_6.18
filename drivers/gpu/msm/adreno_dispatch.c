@@ -259,7 +259,8 @@ static void _retire_timestamp(struct kgsl_drawobj *drawobj)
 	 * rptr scratch out address. At this point GPU clocks turned off.
 	 * So avoid reading GPU register directly for A3xx.
 	 */
-	if (adreno_is_a3xx(ADRENO_DEVICE(device))) {
+	if (adreno_is_a3xx(ADRENO_DEVICE(device)) ||
+	    adreno_is_a510(ADRENO_DEVICE(device))) {
 		trace_adreno_cmdbatch_retired(context, &info,
 			drawobj->flags, rb->dispatch_q.inflight, 0);
 	} else {
@@ -2296,7 +2297,7 @@ static void retire_cmdobj(struct adreno_device *adreno_dev,
 	 * rptr scratch out address. At this point GPU clocks turned off.
 	 * So avoid reading GPU register directly for A3xx.
 	 */
-	if (adreno_is_a3xx(adreno_dev)) {
+	if (adreno_is_a3xx(adreno_dev) || adreno_is_a510(adreno_dev)) {
 		trace_adreno_cmdbatch_retired(drawobj->context, &info,
 			drawobj->flags, rb->dispatch_q.inflight,
 			cmdobj->fault_recovery);

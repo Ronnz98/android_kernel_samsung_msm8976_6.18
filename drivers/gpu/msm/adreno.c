@@ -170,7 +170,9 @@ unsigned int adreno_get_rptr(struct adreno_ringbuffer *rb)
 	else if (adreno_is_a510(adreno_dev)) {
 		void __iomem *rptr_reg;
 
-		if (!kgsl_state_is_awake(device))
+		if (!kgsl_state_is_awake(device) || device->slumber ||
+		    !test_bit(KGSL_PWRFLAGS_CLK_ON, &device->pwrctrl.power_flags) ||
+		    !test_bit(KGSL_PWRFLAGS_POWER_ON, &device->pwrctrl.power_flags))
 			return rb->wptr;
 		rptr_reg = kgsl_regmap_virt(&device->regmap, A5XX_CP_RB_RPTR);
 		if (rptr_reg)
