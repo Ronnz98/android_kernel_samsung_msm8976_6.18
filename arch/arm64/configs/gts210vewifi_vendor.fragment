@@ -93,17 +93,18 @@ CONFIG_QCOM_SYSMON=y
 CONFIG_QCOM_RMTFS_MEM=y
 
 # Asynchronous Packet Router (SMD channel "apr_audio_svc") & FastRPC
-CONFIG_QCOM_APR=m
+CONFIG_QCOM_APR=y
 CONFIG_QCOM_FASTRPC=m
 
-# Mainline QMI IPC Router over SMD (note: legacy blobs use AF_MSM_IPC)
-CONFIG_QRTR=m
-CONFIG_QRTR_SMD=m
+# Mainline QMI IPC Router over SMD (required built-in by CONFIG_QCOM_SYSMON=y)
+CONFIG_QRTR=y
+CONFIG_QRTR_SMD=y
 
-# QDSP6 ASoC stack (q6core/q6afe/q6asm/q6adm/q6routing + msm8916-qdsp6-sndcard)
-CONFIG_SND_SOC_QCOM=m
-CONFIG_SND_SOC_QDSP6=m
-CONFIG_SND_SOC_APQ8016_SBC=m
+# QDSP6 ASoC stack (q6core/q6afe/q6asm/q6adm/q6routing + msm8916-qdsp6-sndcard + RT5659)
+CONFIG_SND_SOC_QCOM=y
+CONFIG_SND_SOC_QDSP6=y
+CONFIG_SND_SOC_APQ8016_SBC=y
+CONFIG_SND_SOC_RT5659=y
 CONFIG_SEC_JACK=y
 
 # ----------------------------------------------------------------------
