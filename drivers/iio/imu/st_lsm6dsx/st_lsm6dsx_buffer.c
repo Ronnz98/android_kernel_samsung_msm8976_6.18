@@ -374,6 +374,29 @@ static inline int st_lsm6dsx_read_block(struct st_lsm6dsx_hw *hw, u8 addr,
  *
  * Return: Number of bytes read from the FIFO
  */
+static void st_lsm6dsx_apply_orient(struct st_lsm6dsx_hw *hw, __le16 channels[3])
+{
+	s16 raw[3], out[3];
+	const s8 *m = hw->orient_mat;
+	int i;
+
+	if (!hw->apply_orient)
+		return;
+
+	for (i = 0; i < 3; i++) {
+		raw[i] = (s16)le16_to_cpu(channels[i]);
+		if (raw[i] == S16_MIN)
+			raw[i] = -S16_MAX;
+	}
+
+	out[0] = m[0] * raw[0] + m[1] * raw[1] + m[2] * raw[2];
+	out[1] = m[3] * raw[0] + m[4] * raw[1] + m[5] * raw[2];
+	out[2] = m[6] * raw[0] + m[7] * raw[1] + m[8] * raw[2];
+
+	for (i = 0; i < 3; i++)
+		channels[i] = cpu_to_le16((u16)out[i]);
+}
+
 int st_lsm6dsx_read_fifo(struct st_lsm6dsx_hw *hw)
 {
 	struct st_lsm6dsx_sensor *acc_sensor, *gyro_sensor, *ext_sensor = NULL;
@@ -446,12 +469,16 @@ int st_lsm6dsx_read_fifo(struct st_lsm6dsx_hw *hw)
 				memcpy(hw->scan[ST_LSM6DSX_ID_GYRO].channels,
 				       &hw->buff[offset],
 				       sizeof(hw->scan[ST_LSM6DSX_ID_GYRO].channels));
+				st_lsm6dsx_apply_orient(hw,
+					hw->scan[ST_LSM6DSX_ID_GYRO].channels);
 				offset += sizeof(hw->scan[ST_LSM6DSX_ID_GYRO].channels);
 			}
 			if (acc_sip > 0 && !(sip % acc_sensor->decimator)) {
 				memcpy(hw->scan[ST_LSM6DSX_ID_ACC].channels,
 				       &hw->buff[offset],
 				       sizeof(hw->scan[ST_LSM6DSX_ID_ACC].channels));
+				st_lsm6dsx_apply_orient(hw,
+					hw->scan[ST_LSM6DSX_ID_ACC].channels);
 				offset += sizeof(hw->scan[ST_LSM6DSX_ID_ACC].channels);
 			}
 			if (ext_sip > 0 && !(sip % ext_sensor->decimator)) {

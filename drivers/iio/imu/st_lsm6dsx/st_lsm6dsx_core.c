@@ -77,6 +77,7 @@
 #include <linux/delay.h>
 #include <linux/iio/events.h>
 #include <linux/iio/iio.h>
+#include <linux/iio/kfifo_buf.h>
 #include <linux/iio/sysfs.h>
 #include <linux/iio/triggered_buffer.h>
 #include <linux/iio/trigger_consumer.h>
@@ -108,10 +109,42 @@ static const struct iio_chan_spec st_lsm6ds0_acc_channels[] = {
 	IIO_CHAN_SOFT_TIMESTAMP(3),
 };
 
+/*
+ * Minimal stub event spec so Linux IIO attaches an event_interface to the
+ * gyroscope IIO device, allowing legacy STSensorHAL (sensors.msm8952.so) to
+ * open IIO_GET_EVENT_FD_IOCTL without failing with -ENODEV.
+ */
+static const struct iio_event_spec st_lsm6dsx_gyro_stub_event = {
+	.type = IIO_EV_TYPE_THRESH,
+	.dir = IIO_EV_DIR_EITHER,
+	.mask_separate = 0,
+};
+
+#define ST_LSM6DSX_CHANNEL_GYRO(chan_type, addr, mod, scan_idx)		\
+{									\
+	.type = chan_type,						\
+	.address = addr,						\
+	.modified = 1,							\
+	.channel2 = mod,						\
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),			\
+	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE),		\
+	.info_mask_shared_by_all = BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
+	.scan_index = scan_idx,						\
+	.scan_type = {							\
+		.sign = 's',						\
+		.realbits = 16,						\
+		.storagebits = 16,					\
+		.endianness = IIO_LE,					\
+	},								\
+	.event_spec = &st_lsm6dsx_gyro_stub_event,			\
+	.num_event_specs = 1,						\
+	.ext_info = st_lsm6dsx_ext_info,				\
+}
+
 static const struct iio_chan_spec st_lsm6dsx_gyro_channels[] = {
-	ST_LSM6DSX_CHANNEL(IIO_ANGL_VEL, 0x22, IIO_MOD_X, 0),
-	ST_LSM6DSX_CHANNEL(IIO_ANGL_VEL, 0x24, IIO_MOD_Y, 1),
-	ST_LSM6DSX_CHANNEL(IIO_ANGL_VEL, 0x26, IIO_MOD_Z, 2),
+	ST_LSM6DSX_CHANNEL_GYRO(IIO_ANGL_VEL, 0x22, IIO_MOD_X, 0),
+	ST_LSM6DSX_CHANNEL_GYRO(IIO_ANGL_VEL, 0x24, IIO_MOD_Y, 1),
+	ST_LSM6DSX_CHANNEL_GYRO(IIO_ANGL_VEL, 0x26, IIO_MOD_Z, 2),
 	IIO_CHAN_SOFT_TIMESTAMP(3),
 };
 
@@ -384,6 +417,7 @@ static const struct st_lsm6dsx_settings st_lsm6dsx_sensor_settings[] = {
 				.addr = 0x09,
 				.mask = GENMASK(5, 3),
 			},
+			.ts_sensitivity = 25000,
 		},
 		.event_settings = {
 			.wakeup_reg = {
@@ -550,6 +584,7 @@ static const struct st_lsm6dsx_settings st_lsm6dsx_sensor_settings[] = {
 				.addr = 0x09,
 				.mask = GENMASK(5, 3),
 			},
+			.ts_sensitivity = 25000,
 		},
 		.event_settings = {
 			.wakeup_reg = {
@@ -750,6 +785,7 @@ static const struct st_lsm6dsx_settings st_lsm6dsx_sensor_settings[] = {
 				.addr = 0x09,
 				.mask = GENMASK(5, 3),
 			},
+			.ts_sensitivity = 25000,
 		},
 		.shub_settings = {
 			.page_mux = {
@@ -1793,11 +1829,11 @@ int st_lsm6dsx_sensor_set_enable(struct st_lsm6dsx_sensor *sensor,
 }
 
 static int st_lsm6dsx_read_oneshot(struct st_lsm6dsx_sensor *sensor,
-				   u8 addr, int *val)
+				   struct iio_chan_spec const *ch, int *val)
 {
 	struct st_lsm6dsx_hw *hw = sensor->hw;
 	int err, delay;
-	__le16 data;
+	__le16 data[3];
 
 	err = st_lsm6dsx_sensor_set_enable(sensor, true);
 	if (err < 0)
@@ -1810,17 +1846,36 @@ static int st_lsm6dsx_read_oneshot(struct st_lsm6dsx_sensor *sensor,
 	delay = 1000000000 / sensor->odr;
 	usleep_range(3 * delay, 4 * delay);
 
-	err = st_lsm6dsx_read_locked(hw, addr, &data, sizeof(data));
-	if (err < 0)
-		return err;
+	if (hw->apply_orient && ch->scan_index >= 0 && ch->scan_index < 3) {
+		u8 base_addr = ch->address - ch->scan_index * sizeof(__le16);
+		const s8 *m = &hw->orient_mat[ch->scan_index * 3];
+		s16 raw[3];
+		int i;
+
+		err = st_lsm6dsx_read_locked(hw, base_addr, data, sizeof(data));
+		if (err < 0)
+			return err;
+
+		for (i = 0; i < 3; i++) {
+			raw[i] = (s16)le16_to_cpu(data[i]);
+			if (raw[i] == S16_MIN)
+				raw[i] = -S16_MAX;
+		}
+		*val = m[0] * raw[0] + m[1] * raw[1] + m[2] * raw[2];
+	} else {
+		err = st_lsm6dsx_read_locked(hw, ch->address, &data[0],
+					     sizeof(data[0]));
+		if (err < 0)
+			return err;
+
+		*val = (s16)le16_to_cpu(data[0]);
+	}
 
 	if (!hw->enable_event) {
 		err = st_lsm6dsx_sensor_set_enable(sensor, false);
 		if (err < 0)
 			return err;
 	}
-
-	*val = (s16)le16_to_cpu(data);
 
 	return IIO_VAL_INT;
 }
@@ -1837,7 +1892,7 @@ static int st_lsm6dsx_read_raw(struct iio_dev *iio_dev,
 		if (!iio_device_claim_direct(iio_dev))
 			return -EBUSY;
 
-		ret = st_lsm6dsx_read_oneshot(sensor, ch->address, val);
+		ret = st_lsm6dsx_read_oneshot(sensor, ch, val);
 		iio_device_release_direct(iio_dev);
 		break;
 	case IIO_CHAN_INFO_SAMP_FREQ:
@@ -2425,6 +2480,7 @@ static struct iio_dev *st_lsm6dsx_alloc_iiodev(struct st_lsm6dsx_hw *hw,
 		return NULL;
 	}
 	iio_dev->name = sensor->name;
+	iio_device_set_clock(iio_dev, CLOCK_BOOTTIME);
 
 	return iio_dev;
 }
@@ -2730,6 +2786,26 @@ int st_lsm6dsx_probe(struct device *dev, int irq, int hw_id,
 			return err;
 	}
 
+	{
+		static const s8 id_mat[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+		bool valid = true, is_id = true;
+
+		for (i = 0; i < 9; i++) {
+			int val;
+
+			if (!hw->orientation.rotation[i] ||
+			    kstrtoint(hw->orientation.rotation[i], 10, &val) ||
+			    val < -1 || val > 1) {
+				valid = false;
+				break;
+			}
+			hw->orient_mat[i] = val;
+			if (val != id_mat[i])
+				is_id = false;
+		}
+		hw->apply_orient = valid && !is_id;
+	}
+
 	for (i = 0; i < ST_LSM6DSX_ID_MAX; i++) {
 		if (!hw->iio_devs[i])
 			continue;
@@ -2737,6 +2813,44 @@ int st_lsm6dsx_probe(struct device *dev, int irq, int hw_id,
 		err = devm_iio_device_register(hw->dev, hw->iio_devs[i]);
 		if (err)
 			return err;
+	}
+
+	/*
+	 * Samsung's Android SensorHAL (sensors.msm8952.so) expects the
+	 * lsm6ds3_sign_motion IIO device to exist alongside accel/gyro;
+	 * if absent, its pollfd array shifts relative to hw_sensors[] and
+	 * drops all subsequent hardware sensors (such as cs5032_light).
+	 */
+	if (hw_id == ST_LSM6DS3_ID) {
+		static const struct iio_event_spec sign_motion_event = {
+			.type = IIO_EV_TYPE_THRESH,
+			.dir = IIO_EV_DIR_RISING,
+			.mask_separate = 0,
+		};
+		static const struct iio_chan_spec sign_motion_channels[] = {
+			{
+				.type = IIO_ACTIVITY,
+				.channel = 0,
+				.scan_index = -1,
+				.event_spec = &sign_motion_event,
+				.num_event_specs = 1,
+			},
+			IIO_CHAN_SOFT_TIMESTAMP(0),
+		};
+		static const struct iio_info sign_motion_info = { };
+		struct iio_dev *sm_dev;
+
+		sm_dev = devm_iio_device_alloc(hw->dev, 0);
+		if (sm_dev) {
+			sm_dev->name = "lsm6ds3_sign_motion";
+			sm_dev->modes = INDIO_DIRECT_MODE;
+			sm_dev->info = &sign_motion_info;
+			sm_dev->channels = sign_motion_channels;
+			sm_dev->num_channels = ARRAY_SIZE(sign_motion_channels);
+			iio_device_set_clock(sm_dev, CLOCK_BOOTTIME);
+			if (!devm_iio_kfifo_buffer_setup(hw->dev, sm_dev, NULL))
+				devm_iio_device_register(hw->dev, sm_dev);
+		}
 	}
 
 	if (device_property_read_bool(dev, "wakeup-source") ||

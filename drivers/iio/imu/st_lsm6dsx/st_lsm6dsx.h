@@ -462,6 +462,8 @@ struct st_lsm6dsx_hw {
 	const struct st_lsm6dsx_settings *settings;
 
 	struct iio_mount_matrix orientation;
+	s8 orient_mat[9];
+	bool apply_orient;
 	/* Ensure natural alignment of buffer elements */
 	struct {
 		__le16 channels[3];
