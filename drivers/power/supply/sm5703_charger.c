@@ -325,6 +325,11 @@ static int sm5703_get_online(struct sm5703_charger *chg, int *online)
 		return 0;
 	}
 
+	if (chg->edev && chg->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN) {
+		*online = 0;
+		return 0;
+	}
+
 	ret = regmap_read(chg->regmap, SM5703_REG_STATUS5, &status5);
 	if (ret)
 		return ret;
@@ -347,6 +352,12 @@ static int sm5703_get_status(struct sm5703_charger *chg, int *status)
 			dev_warn(chg->dev, "OTG overcurrent detected\n");
 			sm5703_set_otg_mode_locked(chg, false);
 		}
+		*status = POWER_SUPPLY_STATUS_DISCHARGING;
+		mutex_unlock(&chg->lock);
+		return 0;
+	}
+
+	if (chg->edev && chg->usb_type == POWER_SUPPLY_USB_TYPE_UNKNOWN) {
 		*status = POWER_SUPPLY_STATUS_DISCHARGING;
 		mutex_unlock(&chg->lock);
 		return 0;
