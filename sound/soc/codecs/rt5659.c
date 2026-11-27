@@ -17,6 +17,7 @@
 #include <linux/spi/spi.h>
 #include <linux/acpi.h>
 #include <linux/gpio/consumer.h>
+#include <linux/regulator/consumer.h>
 #include <sound/core.h>
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
@@ -4091,6 +4092,12 @@ static void rt5659_intel_hd_header_probe_setup(struct rt5659_priv *rt5659)
 		RT5659_IL_IRQ_MASK, RT5659_IL_IRQ_EN);
 }
 
+static const char * const rt5659_supply_names[] = {
+	"avdd",
+	"dbvdd",
+	"ldo1-in",
+};
+
 static int rt5659_i2c_probe(struct i2c_client *i2c)
 {
 	struct rt5659_platform_data *pdata = dev_get_platdata(&i2c->dev);
@@ -4111,13 +4118,24 @@ static int rt5659_i2c_probe(struct i2c_client *i2c)
 	else
 		rt5659_parse_dt(rt5659, &i2c->dev);
 
+	ret = devm_regulator_bulk_get_enable(&i2c->dev,
+					     ARRAY_SIZE(rt5659_supply_names),
+					     rt5659_supply_names);
+	if (ret)
+		return dev_err_probe(&i2c->dev, ret,
+				     "Failed to enable supplies\n");
+
 	rt5659->gpiod_ldo1_en = devm_gpiod_get_optional(&i2c->dev, "ldo1-en",
 							GPIOD_OUT_HIGH);
 	if (IS_ERR(rt5659->gpiod_ldo1_en))
-		dev_warn(&i2c->dev, "Request ldo1-en GPIO failed\n");
+		return dev_err_probe(&i2c->dev, PTR_ERR(rt5659->gpiod_ldo1_en),
+				     "Request ldo1-en GPIO failed\n");
 
 	rt5659->gpiod_reset = devm_gpiod_get_optional(&i2c->dev, "reset",
 							GPIOD_OUT_HIGH);
+	if (IS_ERR(rt5659->gpiod_reset))
+		return dev_err_probe(&i2c->dev, PTR_ERR(rt5659->gpiod_reset),
+				     "Request reset GPIO failed\n");
 
 	/* Sleep for 300 ms miniumum */
 	msleep(300);
