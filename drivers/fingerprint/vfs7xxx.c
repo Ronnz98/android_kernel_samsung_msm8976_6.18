@@ -91,6 +91,7 @@ struct vfsspi_device_data {
 	int user_pid;
 	int signal_id;
 	atomic_t irq_enabled;
+	bool irq_wake_enabled;
 
 	bool ldo_onoff;
 	bool tz_mode;
@@ -208,6 +209,8 @@ static irqreturn_t vfsspi_irq(int irq, void *context)
 		spin_unlock_irqrestore(&data->irq_lock, flags);
 
 		if (notify) {
+			if (data->wake_src)
+				__pm_wakeup_event(data->wake_src, 3000);
 			vfsspi_pin_control(data, false);
 			vfsspi_send_drdy_signal(data);
 		}
@@ -273,8 +276,15 @@ static int vfsspi_spi_clock_enable(struct vfsspi_device_data *data)
 {
 	int ret;
 
-	if (data->enabled_clk)
+	if (data->enabled_clk) {
+		if (data->core_clk) {
+			ret = clk_set_rate(data->core_clk, data->current_spi_speed);
+			if (ret)
+				dev_warn(data->dev, "failed to update core_clk rate %u: %d\n",
+					 data->current_spi_speed, ret);
+		}
 		return 0;
+	}
 
 	if (data->core_clk) {
 		ret = clk_set_rate(data->core_clk, data->current_spi_speed);
@@ -867,6 +877,7 @@ static int vfsspi_common_probe(struct device *dev, struct spi_device *spi)
 	}
 
 	data->wake_src = wakeup_source_register(dev, "vfsspi_wake_lock");
+	device_init_wakeup(dev, true);
 
 	mutex_lock(&vfsspi_device_list_mutex);
 	status = alloc_chrdev_region(&data->devt, 0, 1, VALIDITY_PART_NAME);
@@ -962,7 +973,14 @@ static int vfsspi_pm_suspend(struct device *dev)
 
 	if (data && data->tz_mode) {
 		vfsspi_spi_clock_disable(data);
-		vfsspi_ioctl_power_off(data);
+		if (atomic_read(&data->irq_enabled) == DRDY_IRQ_ENABLE &&
+		    data->irq > 0) {
+			if (!data->irq_wake_enabled &&
+			    !enable_irq_wake(data->irq))
+				data->irq_wake_enabled = true;
+		} else {
+			vfsspi_ioctl_power_off(data);
+		}
 	}
 	return 0;
 }
@@ -971,8 +989,17 @@ static int vfsspi_pm_resume(struct device *dev)
 {
 	struct vfsspi_device_data *data = dev_get_drvdata(dev);
 
-	if (data && data->tz_mode)
-		vfsspi_ioctl_power_on(data);
+	if (data && data->tz_mode) {
+		if (data->irq_wake_enabled && data->irq > 0) {
+			disable_irq_wake(data->irq);
+			data->irq_wake_enabled = false;
+		}
+		if (data->lockscreen_mode && data->signal_id &&
+		    atomic_read(&data->irq_enabled) == DRDY_IRQ_DISABLE)
+			vfsspi_send_drdy_signal(data);
+		if (!data->ldo_onoff)
+			vfsspi_ioctl_power_on(data);
+	}
 	return 0;
 }
 
