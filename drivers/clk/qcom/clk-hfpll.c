@@ -79,11 +79,11 @@ static void __clk_hfpll_enable(struct clk_hw *hw)
 	if (hd->status_reg)
 		/*
 		 * Busy wait. Should never timeout, we add a timeout to
-		 * prevent any sort of stall.
+		 * prevent any sort of stall. Status lock_bit is 1 when locked.
 		 */
-		regmap_read_poll_timeout(regmap, hd->status_reg, val,
-					 !(val & BIT(hd->lock_bit)), 0,
-					 100 * USEC_PER_MSEC);
+		regmap_read_poll_timeout_atomic(regmap, hd->status_reg, val,
+						val & BIT(hd->lock_bit), 1,
+						100 * USEC_PER_MSEC);
 	else
 		udelay(60);
 
