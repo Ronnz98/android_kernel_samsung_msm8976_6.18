@@ -90,16 +90,13 @@
 		vfsspi-min_cpufeq_limit = <1804800>;
 
 		pinctrl-names = "default", "sleep", "idle";
-		pinctrl-0 = <&spi4_default>,
-			    <&vfsspi_drdypin_active>,
+		pinctrl-0 = <&vfsspi_drdypin_active>,
 			    <&vfsspi_ldopin>,
 			    <&vfsspi_sleeppin>;
-		pinctrl-1 = <&spi4_default>,
-			    <&vfsspi_drdypin_suspend>,
+		pinctrl-1 = <&vfsspi_drdypin_suspend>,
 			    <&vfsspi_ldopin>,
 			    <&vfsspi_sleeppin>;
-		pinctrl-2 = <&spi4_default>,
-			    <&vfsspi_drdypin_active>,
+		pinctrl-2 = <&vfsspi_drdypin_active>,
 			    <&vfsspi_ldopin>,
 			    <&vfsspi_sleeppin>;
 	};
