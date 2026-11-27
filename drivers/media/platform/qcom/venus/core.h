@@ -24,7 +24,7 @@
 #define VDBGH	"VenusHigh: "
 #define VDBGFW	"VenusFW  : "
 
-#define VIDC_CLKS_NUM_MAX		4
+#define VIDC_CLKS_NUM_MAX		6
 #define VIDC_VCODEC_CLKS_NUM_MAX	2
 #define VIDC_RESETS_NUM_MAX		2
 #define VIDC_MAX_HIER_CODING_LAYER 6
@@ -122,6 +122,7 @@ enum venus_fmt {
 	VENUS_FMT_MPEG2			= 11,
 	VENUS_FMT_H263			= 12,
 	VENUS_FMT_XVID			= 13,
+	VENUS_FMT_NV21			= 14,
 };
 
 struct venus_format {
@@ -203,6 +204,9 @@ struct venus_core {
 	struct clk *vcodec1_clks[VIDC_VCODEC_CLKS_NUM_MAX];
 	struct icc_path *video_path;
 	struct icc_path *cpucfg_path;
+	u32 last_avg_bw;
+	u32 last_peak_bw;
+	bool bw_valid;
 	struct dev_pm_domain_list *pmdomains;
 	struct dev_pm_domain_list *opp_pmdomain;
 	struct reset_control *resets[VIDC_RESETS_NUM_MAX];
@@ -248,6 +252,8 @@ struct venus_core {
 	struct of_changeset *ocs;
 	bool hwmode_dev;
 	struct dma_iova_state *iova_state;
+	void *eos_buf_va;
+	dma_addr_t eos_buf_da;
 };
 
 struct vdec_controls {
@@ -526,6 +532,9 @@ struct venus_inst {
 	bool drain_active;
 	enum venus_inst_modes flags;
 	struct ida dpb_ids;
+	u8 *csd_buf;
+	u32 csd_len;
+	struct list_head csdbufs;
 };
 
 #define IS_V1(core)	((core)->res->hfi_version == HFI_VERSION_1XX)

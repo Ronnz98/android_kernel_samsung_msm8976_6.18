@@ -240,10 +240,23 @@ static int load_scale_bw(struct venus_core *core)
 	if (!total_avg && !total_peak)
 		total_avg = kbps_to_icc(1000);
 
+	if (core->bw_valid && core->last_avg_bw == total_avg &&
+	    core->last_peak_bw == total_peak)
+		return 0;
+
 	dev_dbg(core->dev, VDBGL "total: avg_bw: %u, peak_bw: %u\n",
 		total_avg, total_peak);
 
-	return icc_set_bw(core->video_path, total_avg, total_peak);
+	{
+		int ret = icc_set_bw(core->video_path, total_avg, total_peak);
+
+		if (!ret) {
+			core->last_avg_bw = total_avg;
+			core->last_peak_bw = total_peak;
+			core->bw_valid = true;
+		}
+		return ret;
+	}
 }
 
 static int load_scale_v1(struct venus_inst *inst)
@@ -278,11 +291,13 @@ static int load_scale_v1(struct venus_inst *inst)
 
 set_freq:
 
-	ret = core_clks_set_rate(core, freq);
-	if (ret) {
-		dev_err(dev, "failed to set clock rate %lu (%d)\n",
-			freq, ret);
-		goto exit;
+	if (abs((long)clk_get_rate(core->clks[0]) - (long)freq) > 10000) {
+		ret = core_clks_set_rate(core, freq);
+		if (ret) {
+			dev_err(dev, "failed to set clock rate %lu (%d)\n",
+				freq, ret);
+			goto exit;
+		}
 	}
 
 	ret = load_scale_bw(core);
@@ -335,12 +350,14 @@ static const struct venus_pm_ops pm_ops_v1 = {
 	.load_scale = load_scale_v1,
 };
 
+static DEFINE_MUTEX(v3_vcodec_lock);
+
 static void
 vcodec_control_v3(struct venus_core *core, u32 session_type, bool enable)
 {
 	void __iomem *ctrl;
 
-	if (session_type == VIDC_SESSION_TYPE_DEC)
+	if (session_type == VIDC_SESSION_TYPE_DEC || core->res->vcodec_num == 1)
 		ctrl = core->wrapper_base + WRAPPER_VDEC_VCODEC_POWER_CONTROL;
 	else
 		ctrl = core->wrapper_base + WRAPPER_VENC_VCODEC_POWER_CONTROL;
@@ -349,6 +366,38 @@ vcodec_control_v3(struct venus_core *core, u32 session_type, bool enable)
 		writel(0, ctrl);
 	else
 		writel(1, ctrl);
+}
+
+static int v3_single_vcodec_power(struct venus_core *core, struct clk **clks,
+				  int on)
+{
+	int ret = 0;
+
+	mutex_lock(&v3_vcodec_lock);
+	if (on == POWER_ON) {
+		if (!core->core0_usage_count) {
+			vcodec_control_v3(core, VIDC_SESSION_TYPE_DEC, true);
+			ret = vcodec_clks_enable(core, clks);
+			vcodec_control_v3(core, VIDC_SESSION_TYPE_DEC, false);
+		} else {
+			ret = vcodec_clks_enable(core, clks);
+		}
+		if (!ret)
+			core->core0_usage_count++;
+	} else {
+		if (core->core0_usage_count == 1) {
+			vcodec_control_v3(core, VIDC_SESSION_TYPE_DEC, true);
+			vcodec_clks_disable(core, clks);
+			vcodec_control_v3(core, VIDC_SESSION_TYPE_DEC, false);
+		} else {
+			vcodec_clks_disable(core, clks);
+		}
+		if (core->core0_usage_count > 0)
+			core->core0_usage_count--;
+	}
+	mutex_unlock(&v3_vcodec_lock);
+
+	return ret;
 }
 
 static int vdec_get_v3(struct device *dev)
@@ -363,6 +412,9 @@ static int vdec_power_v3(struct device *dev, int on)
 {
 	struct venus_core *core = dev_get_drvdata(dev);
 	int ret = 0;
+
+	if (core->res->vcodec_num == 1)
+		return v3_single_vcodec_power(core, core->vcodec0_clks, on);
 
 	vcodec_control_v3(core, VIDC_SESSION_TYPE_DEC, true);
 
@@ -388,6 +440,9 @@ static int venc_power_v3(struct device *dev, int on)
 {
 	struct venus_core *core = dev_get_drvdata(dev);
 	int ret = 0;
+
+	if (core->res->vcodec_num == 1)
+		return v3_single_vcodec_power(core, core->vcodec1_clks, on);
 
 	vcodec_control_v3(core, VIDC_SESSION_TYPE_ENC, true);
 
@@ -1141,11 +1196,13 @@ static int load_scale_v4(struct venus_inst *inst)
 
 set_freq:
 
-	ret = core_clks_set_rate(core, freq);
-	if (ret) {
-		dev_err(dev, "failed to set clock rate %lu (%d)\n",
-			freq, ret);
-		goto exit;
+	if (clk_get_rate(core->clks[0]) != freq) {
+		ret = core_clks_set_rate(core, freq);
+		if (ret) {
+			dev_err(dev, "failed to set clock rate %lu (%d)\n",
+				freq, ret);
+			goto exit;
+		}
 	}
 
 	ret = load_scale_bw(core);

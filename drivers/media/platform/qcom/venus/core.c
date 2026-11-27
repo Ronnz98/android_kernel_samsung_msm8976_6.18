@@ -25,6 +25,7 @@
 
 #include "core.h"
 #include "firmware.h"
+#include "helpers.h"
 #include "pm_helpers.h"
 #include "hfi_venus_io.h"
 
@@ -480,6 +481,14 @@ static int venus_probe(struct platform_device *pdev)
 
 	dma_set_max_seg_size(dev, UINT_MAX);
 
+	core->eos_buf_va = dma_alloc_attrs(dev, SZ_4K, &core->eos_buf_da,
+					   GFP_KERNEL, DMA_ATTR_WRITE_COMBINE);
+	if (!core->eos_buf_va) {
+		ret = -ENOMEM;
+		goto err_unresv_iova_region;
+	}
+	memset(core->eos_buf_va, 0, SZ_4K);
+
 	INIT_LIST_HEAD(&core->instances);
 	mutex_init(&core->lock);
 	INIT_DELAYED_WORK(&core->work, venus_sys_error_handler);
@@ -487,13 +496,13 @@ static int venus_probe(struct platform_device *pdev)
 
 	ret = hfi_create(core, &venus_core_ops);
 	if (ret)
-		goto err_unresv_iova_region;
+		goto err_free_eos_buf;
 
 	ret = devm_request_threaded_irq(dev, core->irq, hfi_isr, venus_isr_thread,
 					IRQF_TRIGGER_HIGH | IRQF_ONESHOT,
 					"venus", core);
 	if (ret)
-		goto err_unresv_iova_region;
+		goto err_free_eos_buf;
 
 	venus_assign_register_offsets(core);
 
@@ -578,6 +587,10 @@ err_runtime_disable:
 	v4l2_device_unregister(&core->v4l2_dev);
 err_hfi_destroy:
 	hfi_destroy(core);
+err_free_eos_buf:
+	if (core->eos_buf_va)
+		dma_free_attrs(dev, SZ_4K, core->eos_buf_va, core->eos_buf_da,
+			       DMA_ATTR_WRITE_COMBINE);
 err_unresv_iova_region:
 	venus_unreserve_iova_region(dev, core->iova_state);
 err_core_put:
@@ -616,6 +629,10 @@ static void venus_remove(struct platform_device *pdev)
 	v4l2_device_unregister(&core->v4l2_dev);
 
 	hfi_destroy(core);
+
+	if (core->eos_buf_va)
+		dma_free_attrs(dev, SZ_4K, core->eos_buf_va, core->eos_buf_da,
+			       DMA_ATTR_WRITE_COMBINE);
 
 	venus_unreserve_iova_region(dev, core->iova_state);
 
@@ -657,6 +674,7 @@ static __maybe_unused int venus_runtime_suspend(struct device *dev)
 	ret = icc_set_bw(core->video_path, 0, 0);
 	if (ret)
 		goto err_video_path;
+	core->bw_valid = false;
 
 	return ret;
 
@@ -679,6 +697,54 @@ void venus_close_common(struct venus_inst *inst, struct file *filp)
 
 	v4l2_m2m_ctx_release(inst->m2m_ctx);
 	v4l2_m2m_release(inst->m2m_dev);
+
+	/*
+	 * With VB2_MEMORY_DMABUF, vb2 only invokes .buf_init/.buf_cleanup for
+	 * slots that had a dmabuf queued via QBUF. Ensure any initialized or
+	 * started HFI session is cleanly stopped, unloaded, and deinitialized
+	 * before freeing inst so firmware sessions and DMA buffers never leak.
+	 */
+	if (inst->state != INST_UNINIT || !list_empty(&inst->internalbufs) ||
+	    !list_empty(&inst->dpbbufs) || inst->core_acquired) {
+		bool abort = inst->session_error ||
+			     test_bit(0, &inst->core->sys_error);
+		int ret;
+
+		mutex_lock(&inst->lock);
+		if (!abort && inst->state == INST_START) {
+			ret = hfi_session_stop(inst);
+			if (ret && ret != -EINVAL)
+				abort = true;
+		}
+		if (!abort && inst->state == INST_STOP) {
+			ret = hfi_session_unload_res(inst);
+			if (ret && ret != -EINVAL)
+				abort = true;
+		}
+		if (!abort) {
+			ret = venus_helper_unregister_bufs(inst);
+			if (ret && ret != -EINVAL)
+				abort = true;
+		}
+		if (abort && inst->state != INST_UNINIT)
+			hfi_session_abort(inst);
+
+		venus_helper_intbufs_free(inst);
+		if (!abort && inst->state != INST_UNINIT) {
+			ret = hfi_session_deinit(inst);
+			if (ret && ret != -EINVAL)
+				hfi_session_abort(inst);
+		}
+		inst->state = INST_UNINIT;
+		venus_helper_free_dpb_bufs(inst);
+		venus_pm_load_scale(inst);
+		INIT_LIST_HEAD(&inst->registeredbufs);
+		mutex_unlock(&inst->lock);
+
+		if (inst->core_acquired)
+			venus_pm_release_core(inst);
+	}
+
 	hfi_session_destroy(inst);
 	v4l2_fh_del(&inst->fh, filp);
 	v4l2_fh_exit(&inst->fh);
@@ -698,6 +764,7 @@ static __maybe_unused int venus_runtime_resume(struct device *dev)
 	ret = icc_set_bw(core->video_path, kbps_to_icc(20000), 0);
 	if (ret)
 		return ret;
+	core->bw_valid = false;
 
 	ret = icc_set_bw(core->cpucfg_path, kbps_to_icc(1000), 0);
 	if (ret)
@@ -750,10 +817,30 @@ static const struct venus_resources msm8916_res = {
 
 static const struct freq_tbl msm8976_freq_table[] = {
 	{ 979200, 466000000 },	/* 3840x2176 @ 30 */
-	{ 734400, 400000000 },	/* 1920x1088 @ 90 */
-	{ 489600, 228570000 },	/* 1920x1088 @ 60 */
-	{ 244800, 133333333 },	/* 1920x1088 @ 30 */
-	{ 108000,  80000000 },	/* 1280x720 @ 30 */
+	{ 734400, 466000000 },	/* 1920x1088 @ 90 */
+	{ 489600, 466000000 },	/* 1920x1088 @ 60 */
+	{ 244800, 400000000 },	/* 1920x1088 @ 30 (enc headroom) */
+	{ 108000, 310667000 },	/* 1280x720 @ 30 (enc headroom) */
+};
+
+static const struct bw_tbl msm8976_bw_table_enc[] = {
+	{  979200,  1044000, 7449600, 0, 0 },	/* 4k UHD @ 30 */
+	{  864000,   887000, 6451200, 0, 0 },	/* 720p @ 240 */
+	{  489600,   666000, 5376000, 0, 0 },	/* 1080p @ 60 */
+	{  432000,   578000, 5376000, 0, 0 },	/* 720p @ 120 */
+	{  244800,   346000, 3072000, 0, 0 },	/* 1080p @ 30 */
+	{  216000,   293000, 3072000, 0, 0 },	/* 720p @ 60 */
+	{  108000,   151000, 1689600, 0, 0 },	/* 720p @ 30 */
+};
+
+static const struct bw_tbl msm8976_bw_table_dec[] = {
+	{  979200,  2365000, 7449600, 0, 0 },	/* 4k UHD @ 30 */
+	{  864000,  1978000, 6451200, 0, 0 },	/* 720p @ 240 */
+	{  489600,  1133000, 5376000, 0, 0 },	/* 1080p @ 60 */
+	{  432000,   994000, 5376000, 0, 0 },	/* 720p @ 120 */
+	{  244800,   580000, 3072000, 0, 0 },	/* 1080p @ 30 */
+	{  216000,   501000, 3072000, 0, 0 },	/* 720p @ 60 */
+	{  108000,   255000, 1689600, 0, 0 },	/* 720p @ 30 */
 };
 
 static const struct venus_resources msm8976_res = {
@@ -761,17 +848,23 @@ static const struct venus_resources msm8976_res = {
 	.freq_tbl_size = ARRAY_SIZE(msm8976_freq_table),
 	.reg_tbl = msm8916_reg_preset,
 	.reg_tbl_size = ARRAY_SIZE(msm8916_reg_preset),
-	.clks = { "core", "iface", "bus", },
-	.clks_num = 3,
+	.bw_tbl_enc = msm8976_bw_table_enc,
+	.bw_tbl_enc_size = ARRAY_SIZE(msm8976_bw_table_enc),
+	.bw_tbl_dec = msm8976_bw_table_dec,
+	.bw_tbl_dec_size = ARRAY_SIZE(msm8976_bw_table_dec),
+	.clks = { "core", "iface", "bus", "tbu", "tbu_1" },
+	.clks_num = 5,
 	.vcodec0_clks = { "core" },
+	.vcodec1_clks = { "core" },
 	.vcodec_clks_num = 1,
+	.vcodec_num = 1,
 	.max_load = 979200, /* 3840x2176 @ 30 fps */
-	.hfi_version = HFI_VERSION_1XX,
+	.hfi_version = HFI_VERSION_3XX,
 	.vmem_id = VIDC_RESOURCE_NONE,
 	.vmem_size = 0,
 	.vmem_addr = 0,
 	.dma_mask = 0xddc00000 - 1,
-	.fwname = "qcom/venus-1.8/venus.mbn",
+	.fwname = "qcom/venus-4.2/venus.mbn",
 	.dec_nodename = "video-decoder",
 	.enc_nodename = "video-encoder",
 };
