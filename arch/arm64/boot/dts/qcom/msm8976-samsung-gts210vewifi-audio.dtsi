@@ -142,8 +142,18 @@
 	dbvdd-supply = <&pm8950_l5>;
 	ldo1-in-supply = <&pm8950_l9>;
 
-	pinctrl-0 = <&codec_irq_default &codec_reset_default &codec_mclk_default>;
+	pinctrl-0 = <&codec_irq_default &codec_reset_default &codec_mclk_default &codec_ldo1_en_default>;
 	pinctrl-names = "default";
+};
+
+&pm8950_gpios {
+	codec_ldo1_en_default: codec-ldo1-en-default-state {
+		pins = "gpio7";
+		function = "normal";
+		power-source = <3>; /* PM8950 VIN3 = L5 (1.8V), matching stock r04 */
+		bias-disable;
+		output-high;
+	};
 };
 
 &tlmm {
