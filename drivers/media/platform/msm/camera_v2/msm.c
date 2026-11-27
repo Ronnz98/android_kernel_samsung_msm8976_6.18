@@ -958,6 +958,14 @@ static int msm_open(struct file *filep)
 	return rc;
 }
 
+#ifdef CONFIG_COMPAT
+static long msm_compat_ioctl32(struct file *file, unsigned int cmd,
+	unsigned long arg)
+{
+	return video_ioctl2(file, cmd, (unsigned long)compat_ptr(arg));
+}
+#endif
+
 static struct v4l2_file_operations msm_fops = {
 	.owner  = THIS_MODULE,
 	.open   = msm_open,
@@ -965,7 +973,7 @@ static struct v4l2_file_operations msm_fops = {
 	.release = msm_close,
 	.unlocked_ioctl = video_ioctl2,
 #ifdef CONFIG_COMPAT
-	.compat_ioctl32 = v4l2_compat_ioctl32,
+	.compat_ioctl32 = msm_compat_ioctl32,
 #endif
 };
 

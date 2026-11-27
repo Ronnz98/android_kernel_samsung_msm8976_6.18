@@ -233,7 +233,7 @@ static int camera_v4l2_reqbufs(struct file *filep, void *fh,
 {
 	int ret;
 	struct msm_session *session;
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 	struct msm_video_device *pvdev = video_drvdata(filep);
 	unsigned int session_id = pvdev->vdev->num;
 	session = msm_session_find(session_id);
@@ -256,7 +256,7 @@ static int camera_v4l2_qbuf(struct file *filep, void *fh,
 {
 	int ret;
 	struct msm_session *session;
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 		struct msm_video_device *pvdev = video_drvdata(filep);
 	unsigned int session_id = pvdev->vdev->num;
 	session = msm_session_find(session_id);
@@ -273,7 +273,7 @@ static int camera_v4l2_dqbuf(struct file *filep, void *fh,
 {
 	int ret;
 	struct msm_session *session;
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 		struct msm_video_device *pvdev = video_drvdata(filep);
 	unsigned int session_id = pvdev->vdev->num;
 	session = msm_session_find(session_id);
@@ -290,7 +290,7 @@ static int camera_v4l2_streamon(struct file *filep, void *fh,
 {
 	struct v4l2_event event;
 	int rc;
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 
 	rc = vb2_streamon(&sp->vb2_q, buf_type);
 	camera_pack_event(filep, MSM_CAMERA_SET_PARM,
@@ -309,7 +309,7 @@ static int camera_v4l2_streamoff(struct file *filep, void *fh,
 {
 	struct v4l2_event event;
 	int rc;
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 
 	camera_pack_event(filep, MSM_CAMERA_SET_PARM,
 		MSM_CAMERA_PRIV_STREAM_OFF, -1, &event);
@@ -350,7 +350,7 @@ static int camera_v4l2_s_fmt_vid_cap_mplane(struct file *filep, void *fh,
 	int rc = 0;
 	int i = 0;
 	struct v4l2_event event;
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 	struct msm_v4l2_format_data *user_fmt;
 
 	if (pfmt->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
@@ -415,7 +415,7 @@ static int camera_v4l2_s_parm(struct file *filep, void *fh,
 	struct v4l2_event event;
 	struct msm_v4l2_event_data *event_data =
 		(struct msm_v4l2_event_data *)&event.u.data[0];
-	struct camera_v4l2_private *sp = fh_to_private(fh);
+	struct camera_v4l2_private *sp = fh_to_private(filep->private_data);
 
 	camera_pack_event(filep, MSM_CAMERA_SET_PARM,
 		MSM_CAMERA_PRIV_NEW_STREAM, -1, &event);
@@ -751,9 +751,6 @@ static struct v4l2_file_operations camera_v4l2_fops = {
 	.poll	= camera_v4l2_poll,
 	.release = camera_v4l2_close,
 	.unlocked_ioctl   = video_ioctl2,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl32 = v4l2_compat_ioctl32,
-#endif
 };
 
 int camera_init_v4l2(struct device *dev, unsigned int *session)
@@ -790,6 +787,8 @@ int camera_init_v4l2(struct device *dev, unsigned int *session)
 	}
 	strscpy(v4l2_dev->mdev->model, MSM_CAMERA_NAME,
 			sizeof(v4l2_dev->mdev->model));
+	strscpy(v4l2_dev->mdev->driver_name, MSM_CAMERA_NAME,
+			sizeof(v4l2_dev->mdev->driver_name));
 
 	v4l2_dev->mdev->dev = dev;
 	media_device_init(v4l2_dev->mdev);

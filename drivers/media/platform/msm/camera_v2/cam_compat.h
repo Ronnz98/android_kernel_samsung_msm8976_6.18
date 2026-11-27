@@ -13,11 +13,37 @@
 #include <linux/pm_qos.h>
 #include <linux/pm_wakeup.h>
 #include <linux/completion.h>
+#include <linux/ioport.h>
+#include <linux/platform_device.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_runtime.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/timer.h>
 #include <media/media-entity.h>
 #include <uapi/linux/media-bus-format.h>
+
+static inline struct resource *cam_get_irq_resource(
+	struct platform_device *pdev, const char *name)
+{
+	struct resource *r;
+	int irq;
+
+	irq = name ? platform_get_irq_byname(pdev, name) :
+		     platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return NULL;
+
+	r = devm_kzalloc(&pdev->dev, sizeof(*r), GFP_KERNEL);
+	if (!r)
+		return NULL;
+
+	r->start = irq;
+	r->end = irq;
+	r->flags = IORESOURCE_IRQ;
+	r->name = name ? name : dev_name(&pdev->dev);
+	return r;
+}
 
 #ifndef del_timer
 #define del_timer(t) timer_delete(t)
@@ -62,6 +88,7 @@ static inline size_t cam_strlcat(char *dest, const char *src, size_t count)
 
 #define MSM_BUS_MASTER_VFE 1
 #define MSM_BUS_MASTER_CPP 2
+#define MSM_BUS_MASTER_JPEG 3
 #define MSM_BUS_SLAVE_EBI_CH0 512
 
 #ifndef V4L2_MBUS_FMT_SBGGR10_1X10

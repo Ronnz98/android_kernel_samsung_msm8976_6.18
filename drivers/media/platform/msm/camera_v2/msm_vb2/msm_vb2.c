@@ -69,6 +69,7 @@ static int msm_vb2_buf_init(struct vb2_buffer *vb)
 		return -EINVAL;
 	}
 	msm_vb2_buf = container_of(vbuf, struct msm_vb2_buffer, vb2_v4l2_buf);
+	INIT_LIST_HEAD(&msm_vb2_buf->list);
 	msm_vb2_buf->in_freeq = 0;
 	read_unlock_irqrestore(&session->stream_rwlock, rl_flags);
 	return 0;
@@ -141,9 +142,14 @@ static void msm_vb2_buf_finish(struct vb2_buffer *vb)
 
 static void msm_vb2_buf_cleanup(struct vb2_buffer *vb)
 {
+	struct msm_vb2_buffer *msm_vb2;
+	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+	struct msm_vb2_buffer *msm_vb2_entry, *temp;
 	struct msm_stream *stream;
 	struct msm_session *session;
 	unsigned long flags, rl_flags;
+
+	msm_vb2 = container_of(vbuf, struct msm_vb2_buffer, vb2_v4l2_buf);
 
 	session = msm_get_session_from_vb2q(vb->vb2_queue);
 	if (IS_ERR_OR_NULL(session))
@@ -153,13 +159,59 @@ static void msm_vb2_buf_cleanup(struct vb2_buffer *vb)
 
 	stream = msm_get_stream_from_vb2q(vb->vb2_queue);
 	if (!stream) {
-		pr_err_ratelimited("%s:%d] NULL stream", __func__, __LINE__);
+		pr_debug("%s:%d] NULL stream\n", __func__, __LINE__);
+		read_unlock_irqrestore(&session->stream_rwlock, rl_flags);
+		return;
+	}
+
+	/*
+	 * Remove only this buffer from stream->queued_list. With VB2_USERPTR,
+	 * videobuf2 invokes buf_cleanup() per-slot whenever userspace QBUFs a
+	 * new userptr into a recycled slot while other buffers remain active
+	 * in VFE/CPP; re-initializing queued_list here would orphan all other
+	 * in-flight buffers and leak them from the stream.
+	 */
+	spin_lock_irqsave(&stream->stream_lock, flags);
+	list_for_each_entry_safe(msm_vb2_entry, temp, &(stream->queued_list),
+		list) {
+		if (msm_vb2_entry == msm_vb2) {
+			list_del_init(&msm_vb2_entry->list);
+			msm_vb2_entry->in_freeq = 0;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&stream->stream_lock, flags);
+	read_unlock_irqrestore(&session->stream_rwlock, rl_flags);
+}
+
+static void msm_vb2_stop_streaming(struct vb2_queue *q)
+{
+	struct msm_stream *stream;
+	struct msm_session *session;
+	struct msm_vb2_buffer *msm_vb2, *temp;
+	struct vb2_buffer *vb2_buf;
+	unsigned long flags, rl_flags;
+
+	session = msm_get_session_from_vb2q(q);
+	if (IS_ERR_OR_NULL(session))
+		return;
+
+	read_lock_irqsave(&session->stream_rwlock, rl_flags);
+
+	stream = msm_get_stream_from_vb2q(q);
+	if (!stream) {
 		read_unlock_irqrestore(&session->stream_rwlock, rl_flags);
 		return;
 	}
 
 	spin_lock_irqsave(&stream->stream_lock, flags);
-	INIT_LIST_HEAD(&stream->queued_list);
+	list_for_each_entry_safe(msm_vb2, temp, &(stream->queued_list), list) {
+		vb2_buf = &(msm_vb2->vb2_v4l2_buf.vb2_buf);
+		if (vb2_buf->state == VB2_BUF_STATE_ACTIVE)
+			vb2_buffer_done(vb2_buf, VB2_BUF_STATE_ERROR);
+		msm_vb2->in_freeq = 0;
+		list_del_init(&msm_vb2->list);
+	}
 	spin_unlock_irqrestore(&stream->stream_lock, flags);
 	read_unlock_irqrestore(&session->stream_rwlock, rl_flags);
 }
@@ -188,6 +240,7 @@ static struct vb2_ops msm_vb2_get_q_op = {
 	.buf_queue	= msm_vb2_buf_queue,
 	.buf_cleanup	= msm_vb2_buf_cleanup,
 	.buf_finish	= msm_vb2_buf_finish,
+	.stop_streaming	= msm_vb2_stop_streaming,
 };
 
 
@@ -415,11 +468,18 @@ static int msm_vb2_flush_buf(int session_id, unsigned int stream_id)
 	}
 
 	spin_lock_irqsave(&stream->stream_lock, flags);
-	list_for_each_entry(msm_vb2, &(stream->queued_list), list) {
-		vb2_buf = &(msm_vb2->vb2_v4l2_buf.vb2_buf);
-		/* Do buf done for all buffers*/
-		vb2_buffer_done(vb2_buf, VB2_BUF_STATE_DONE);
-		msm_vb2->in_freeq = 0;
+	{
+		struct msm_vb2_buffer *temp;
+
+		list_for_each_entry_safe(msm_vb2, temp, &(stream->queued_list),
+					 list) {
+			vb2_buf = &(msm_vb2->vb2_v4l2_buf.vb2_buf);
+			/* Do buf done for all active buffers */
+			if (vb2_buf->state == VB2_BUF_STATE_ACTIVE)
+				vb2_buffer_done(vb2_buf, VB2_BUF_STATE_DONE);
+			msm_vb2->in_freeq = 0;
+			list_del_init(&msm_vb2->list);
+		}
 	}
 	spin_unlock_irqrestore(&stream->stream_lock, flags);
 	read_unlock_irqrestore(&session->stream_rwlock, rl_flags);
