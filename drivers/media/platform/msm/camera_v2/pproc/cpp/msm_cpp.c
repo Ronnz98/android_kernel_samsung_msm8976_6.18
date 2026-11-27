@@ -949,24 +949,17 @@ static int cpp_init_hardware(struct cpp_device *cpp_dev)
 		goto bus_scale_register_failed;
 	}
 
-	if (cpp_dev->fs_cpp == NULL) {
-		cpp_dev->fs_cpp =
-			regulator_get(&cpp_dev->pdev->dev, "vdd");
-		if (IS_ERR(cpp_dev->fs_cpp)) {
-			pr_err("Regulator cpp vdd get failed %ld\n",
-				PTR_ERR(cpp_dev->fs_cpp));
-			rc = -EINVAL;
-			cpp_dev->fs_cpp = NULL;
-			goto fs_failed;
-		}
+	if (cpp_dev->icc_path) {
+		rc = icc_set_bw(cpp_dev->icc_path,
+				MBps_to_icc(300), MBps_to_icc(600));
+		if (rc)
+			pr_warn("%s: icc_set_bw failed: %d\n", __func__, rc);
+	}
 
-		rc = regulator_enable(cpp_dev->fs_cpp);
-		if (rc != 0) {
-			pr_err("Regulator cpp vdd enable failed\n");
-			regulator_put(cpp_dev->fs_cpp);
-			cpp_dev->fs_cpp = NULL;
-			goto fs_failed;
-		}
+	rc = pm_runtime_resume_and_get(&cpp_dev->pdev->dev);
+	if (rc < 0) {
+		pr_err("CPP pm_runtime_resume_and_get failed: %d\n", rc);
+		goto fs_failed;
 	}
 	msm_micro_iface_idx = get_clock_index("micro_iface_clk");
 	if (msm_micro_iface_idx < 0)  {
@@ -1112,13 +1105,14 @@ remap_failed:
 	msm_cam_clk_enable(&cpp_dev->pdev->dev, cpp_clk_info,
 		cpp_dev->cpp_clk, cpp_dev->num_clk, 0);
 clk_failed:
-	regulator_disable(cpp_dev->fs_cpp);
-	regulator_put(cpp_dev->fs_cpp);
+	pm_runtime_put_sync(&cpp_dev->pdev->dev);
 fs_failed:
-		if (cpp_dev->bus_master_flag)
-			msm_cpp_deinit_bandwidth_mgr(cpp_dev);
-		else
-			msm_isp_deinit_bandwidth_mgr(ISP_CPP);
+	if (cpp_dev->icc_path)
+		icc_set_bw(cpp_dev->icc_path, 0, 0);
+	if (cpp_dev->bus_master_flag)
+		msm_cpp_deinit_bandwidth_mgr(cpp_dev);
+	else
+		msm_isp_deinit_bandwidth_mgr(ISP_CPP);
 bus_scale_register_failed:
 	return rc;
 }
@@ -1143,9 +1137,9 @@ static void cpp_release_hardware(struct cpp_device *cpp_dev)
 	iounmap(cpp_dev->cpp_hw_base);
 	msm_cam_clk_enable(&cpp_dev->pdev->dev, cpp_clk_info,
 		cpp_dev->cpp_clk, cpp_dev->num_clk, 0);
-	regulator_disable(cpp_dev->fs_cpp);
-	regulator_put(cpp_dev->fs_cpp);
-	cpp_dev->fs_cpp = NULL;
+	pm_runtime_put_sync(&cpp_dev->pdev->dev);
+	if (cpp_dev->icc_path)
+		icc_set_bw(cpp_dev->icc_path, 0, 0);
 	if (cpp_dev->stream_cnt > 0) {
 		pr_info("stream count active\n");
 		if (cpp_dev->bus_master_flag)
@@ -2661,8 +2655,11 @@ static int msm_cpp_copy_from_ioctl_ptr(void *dst_ptr,
 		return -EINVAL;
 	}
 
-	/* For compat task, source ptr is in kernel space */
-	if (is_compat_task()) {
+	/* For compat task, source ptr may be in kernel space (copied by compat wrapper)
+	 * or still in user space (e.g. DEQUEUE_STREAM_BUFF_INFO32). Check access_ok()
+	 * so we never dereference a __user address directly under ARM64 PAN. */
+	if (is_compat_task() &&
+	    !access_ok((void __user *)ioctl_ptr->ioctl_ptr, ioctl_ptr->len)) {
 		memcpy(dst_ptr, ioctl_ptr->ioctl_ptr, ioctl_ptr->len);
 		ret = 0;
 	} else {
@@ -3110,6 +3107,8 @@ STREAM_BUFF_END:
 				mutex_unlock(&cpp_dev->mutex);
 				return -EINVAL;
 			}
+			if (clock_settings.clock_rate < MSM_CPP_TURBO_CLOCK)
+				clock_settings.clock_rate = MSM_CPP_TURBO_CLOCK;
 			clock_rate = clk_round_rate(
 				cpp_dev->cpp_clk[msm_cpp_core_clk_idx],
 				clock_settings.clock_rate);
@@ -3776,11 +3775,16 @@ static long msm_cpp_subdev_fops_compat_ioctl(struct file *file,
 	}
 	case VIDIOC_MSM_CPP_SET_CLOCK32:
 	{
-		struct msm_cpp_clock_settings32_t *clock_settings32 =
-			(struct msm_cpp_clock_settings32_t *)kp_ioctl.ioctl_ptr;
-		clock_settings.clock_rate = clock_settings32->clock_rate;
-		clock_settings.avg = clock_settings32->avg;
-		clock_settings.inst = clock_settings32->inst;
+		struct msm_cpp_clock_settings32_t k32_clock_settings;
+		if (copy_from_user(&k32_clock_settings,
+			(void __user *)kp_ioctl.ioctl_ptr,
+			sizeof(k32_clock_settings))) {
+			mutex_unlock(&cpp_dev->mutex);
+			return -EFAULT;
+		}
+		clock_settings.clock_rate = k32_clock_settings.clock_rate;
+		clock_settings.avg = k32_clock_settings.avg;
+		clock_settings.inst = k32_clock_settings.inst;
 		kp_ioctl.ioctl_ptr = (void *)&clock_settings;
 		if (is_compat_task()) {
 			if (kp_ioctl.len != sizeof(
@@ -3798,28 +3802,33 @@ static long msm_cpp_subdev_fops_compat_ioctl(struct file *file,
 	}
 	case VIDIOC_MSM_CPP_QUEUE_BUF32:
 	{
-		struct msm_pproc_queue_buf_info32_t *u32_queue_buf =
-		  (struct msm_pproc_queue_buf_info32_t *)kp_ioctl.ioctl_ptr;
+		struct msm_pproc_queue_buf_info32_t k32_queue_buf;
+		if (copy_from_user(&k32_queue_buf,
+			(void __user *)kp_ioctl.ioctl_ptr,
+			sizeof(k32_queue_buf))) {
+			mutex_unlock(&cpp_dev->mutex);
+			return -EFAULT;
+		}
 
-		k_queue_buf.is_buf_dirty = u32_queue_buf->is_buf_dirty;
+		k_queue_buf.is_buf_dirty = k32_queue_buf.is_buf_dirty;
 		k_queue_buf.buff_mgr_info.session_id =
-			u32_queue_buf->buff_mgr_info.session_id;
+			k32_queue_buf.buff_mgr_info.session_id;
 		k_queue_buf.buff_mgr_info.stream_id =
-			u32_queue_buf->buff_mgr_info.stream_id;
+			k32_queue_buf.buff_mgr_info.stream_id;
 		k_queue_buf.buff_mgr_info.frame_id =
-			u32_queue_buf->buff_mgr_info.frame_id;
+			k32_queue_buf.buff_mgr_info.frame_id;
 		k_queue_buf.buff_mgr_info.index =
-			u32_queue_buf->buff_mgr_info.index;
+			k32_queue_buf.buff_mgr_info.index;
 		k_queue_buf.buff_mgr_info.timestamp.tv_sec =
-			u32_queue_buf->buff_mgr_info.timestamp.tv_sec;
+			k32_queue_buf.buff_mgr_info.timestamp.tv_sec;
 		k_queue_buf.buff_mgr_info.timestamp.tv_usec =
-			u32_queue_buf->buff_mgr_info.timestamp.tv_usec;
+			k32_queue_buf.buff_mgr_info.timestamp.tv_usec;
 		/*
 		 * Update the reserved field (cds information) to buffer
 		 * manager structure so that it is propogated back to HAL
 		 */
 		k_queue_buf.buff_mgr_info.reserved =
-			u32_queue_buf->buff_mgr_info.reserved;
+			k32_queue_buf.buff_mgr_info.reserved;
 
 		kp_ioctl.ioctl_ptr = (void *)&k_queue_buf;
 		kp_ioctl.len = sizeof(struct msm_pproc_queue_buf_info);
@@ -4032,12 +4041,22 @@ static int cpp_probe(struct platform_device *pdev)
 		goto mem_err;
 	}
 
-	cpp_dev->irq = platform_get_resource_byname(pdev,
-					IORESOURCE_IRQ, "cpp");
+	cpp_dev->irq = cam_get_irq_resource(pdev, "cpp");
 	if (!cpp_dev->irq) {
 		pr_err("%s: no irq resource?\n", __func__);
 		rc = -ENODEV;
 		goto mem_err;
+	}
+
+	cpp_dev->icc_path = devm_of_icc_get(&pdev->dev, NULL);
+	if (IS_ERR(cpp_dev->icc_path)) {
+		rc = PTR_ERR(cpp_dev->icc_path);
+		cpp_dev->icc_path = NULL;
+		if (rc == -EPROBE_DEFER)
+			goto mem_err;
+		pr_warn("%s: devm_of_icc_get failed (%d), continuing\n",
+			__func__, rc);
+		rc = 0;
 	}
 
 	cpp_dev->io = request_mem_region(cpp_dev->mem->start,
@@ -4062,11 +4081,15 @@ static int cpp_probe(struct platform_device *pdev)
 
 	rc = msm_cpp_read_payload_params_from_dt(cpp_dev);
 	if (rc)
-		goto cpp_probe_init_error;
+		goto region_err;
+
+	pm_runtime_enable(&pdev->dev);
 
 	rc = cpp_init_hardware(cpp_dev);
-	if (rc < 0)
-		goto cpp_probe_init_error;
+	if (rc < 0) {
+		pm_runtime_disable(&pdev->dev);
+		goto region_err;
+	}
 
 	media_entity_init(&cpp_dev->msm_sd.sd.entity, 0, NULL, 0);
 	cpp_dev->msm_sd.sd.entity.function = MEDIA_ENT_F_V4L2_SUBDEV_UNKNOWN;
@@ -4074,6 +4097,7 @@ static int cpp_probe(struct platform_device *pdev)
 	cpp_dev->msm_sd.sd.entity.name = pdev->name;
 	cpp_dev->msm_sd.close_seq = MSM_SD_CLOSE_3RD_CATEGORY;
 	msm_sd_register(&cpp_dev->msm_sd);
+	cpp_dev->msm_sd.sd.entity.revision = cpp_dev->msm_sd.sd.devnode->num;
 	msm_cpp_v4l2_subdev_fops.owner = v4l2_subdev_fops.owner;
 	msm_cpp_v4l2_subdev_fops.open = v4l2_subdev_fops.open;
 	msm_cpp_v4l2_subdev_fops.release = v4l2_subdev_fops.release;
@@ -4123,6 +4147,7 @@ static int cpp_probe(struct platform_device *pdev)
 		CPP_DBG("FAILED.");
 	return rc;
 cpp_probe_init_error:
+	pm_runtime_disable(&pdev->dev);
 	media_entity_cleanup(&cpp_dev->msm_sd.sd.entity);
 	msm_sd_unregister(&cpp_dev->msm_sd);
 region_err:
