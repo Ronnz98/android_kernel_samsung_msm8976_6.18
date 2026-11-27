@@ -133,6 +133,12 @@ static int dsi_pll_28nm_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 
 	VERB("rate=%lu, parent's=%lu", rate, parent_rate);
 
+	if (rate < pll_28nm->phy->cfg->min_pll_rate ||
+	    rate > pll_28nm->phy->cfg->max_pll_rate) {
+		DRM_DEV_ERROR(dev, "invalid VCO rate %lu\n", rate);
+		return -EINVAL;
+	}
+
 	/*
 	 * In bonded dual-DSI mode, slave DSI1 shares master DSI0's PLL and
 	 * invokes clk_set_rate() with the same VCO rate after DSI0 has already
@@ -417,15 +423,23 @@ static int dsi_pll_28nm_vco_prepare_hpm(struct clk_hw *hw)
 		return 0;
 
 	/*
-	 * If PHY reset wiped PLL registers back to hardware defaults
-	 * (SDM_CFG0 == 0x7f) and CCF skipped set_rate due to cached rate,
-	 * reprogram the VCO before attempting to lock.
+	 * If PHY reset or GDSC power-collapse wiped PLL registers back to
+	 * hardware defaults (e.g. SDM_CFG0 == 0x76 / 1056 MHz on MSM8976) and
+	 * CCF skipped set_rate due to cached rate, reprogram VCO + dividers
+	 * before attempting to lock.
 	 */
-	if (readl(base + REG_DSI_28nm_PHY_PLL_SDM_CFG0) == 0x7f &&
-	    pll_28nm->cached_state.vco_rate >= VCO_MIN_RATE) {
+	if (pll_28nm->cached_state.vco_rate >= VCO_MIN_RATE &&
+	    abs_diff(dsi_pll_28nm_clk_recalc_rate(hw, VCO_REF_CLK_RATE),
+		     pll_28nm->cached_state.vco_rate) > 10000) {
 		pll_28nm->phy->pll_on = false;
 		dsi_pll_28nm_clk_set_rate(hw, pll_28nm->cached_state.vco_rate,
 					  VCO_REF_CLK_RATE);
+		writel(pll_28nm->cached_state.postdiv3,
+		       base + REG_DSI_28nm_PHY_PLL_POSTDIV3_CFG);
+		writel(pll_28nm->cached_state.postdiv1,
+		       base + REG_DSI_28nm_PHY_PLL_POSTDIV1_CFG);
+		writel(pll_28nm->cached_state.byte_mux,
+		       base + REG_DSI_28nm_PHY_PLL_VREG_CFG);
 	}
 
 	for (i = 0; i < 3; i++) {
@@ -591,13 +605,21 @@ static int dsi_pll_28nm_vco_prepare_lp(struct clk_hw *hw)
 static void dsi_pll_28nm_vco_unprepare(struct clk_hw *hw)
 {
 	struct dsi_pll_28nm *pll_28nm = to_pll_28nm(hw);
+	void __iomem *base = pll_28nm->phy->pll_base;
 
 	DBG("id=%d", pll_28nm->phy->id);
 
 	if (unlikely(!pll_28nm->phy->pll_on))
 		return;
 
-	writel(0, pll_28nm->phy->pll_base + REG_DSI_28nm_PHY_PLL_GLB_CFG);
+	pll_28nm->cached_state.postdiv3 =
+			readl(base + REG_DSI_28nm_PHY_PLL_POSTDIV3_CFG);
+	pll_28nm->cached_state.postdiv1 =
+			readl(base + REG_DSI_28nm_PHY_PLL_POSTDIV1_CFG);
+	pll_28nm->cached_state.byte_mux =
+			readl(base + REG_DSI_28nm_PHY_PLL_VREG_CFG);
+
+	writel(0, base + REG_DSI_28nm_PHY_PLL_GLB_CFG);
 
 	pll_28nm->phy->pll_on = false;
 }
@@ -651,15 +673,15 @@ static void dsi_28nm_pll_save_state(struct msm_dsi_phy *phy)
 	struct pll_28nm_cached_state *cached_state = &pll_28nm->cached_state;
 	void __iomem *base = pll_28nm->phy->pll_base;
 
+	if (!phy->pll_on || !dsi_pll_28nm_clk_is_enabled(phy->vco_hw))
+		return;
+
 	cached_state->postdiv3 =
 			readl(base + REG_DSI_28nm_PHY_PLL_POSTDIV3_CFG);
 	cached_state->postdiv1 =
 			readl(base + REG_DSI_28nm_PHY_PLL_POSTDIV1_CFG);
 	cached_state->byte_mux = readl(base + REG_DSI_28nm_PHY_PLL_VREG_CFG);
-	if (dsi_pll_28nm_clk_is_enabled(phy->vco_hw))
-		cached_state->vco_rate = clk_hw_get_rate(phy->vco_hw);
-	else
-		cached_state->vco_rate = 0;
+	cached_state->vco_rate = clk_hw_get_rate(phy->vco_hw);
 }
 
 static int dsi_28nm_pll_restore_state(struct msm_dsi_phy *phy)
@@ -669,8 +691,14 @@ static int dsi_28nm_pll_restore_state(struct msm_dsi_phy *phy)
 	void __iomem *base = pll_28nm->phy->pll_base;
 	int ret;
 
+	if (cached_state->vco_rate < phy->cfg->min_pll_rate ||
+	    cached_state->vco_rate > phy->cfg->max_pll_rate)
+		return 0;
+
+	phy->pll_on = false;
 	ret = dsi_pll_28nm_clk_set_rate(phy->vco_hw,
-					cached_state->vco_rate, 0);
+					cached_state->vco_rate,
+					VCO_REF_CLK_RATE);
 	if (ret) {
 		DRM_DEV_ERROR(&pll_28nm->phy->pdev->dev,
 			"restore vco rate failed. ret=%d\n", ret);
@@ -731,7 +759,8 @@ static int pll_28nm_register(struct dsi_pll_28nm *pll_28nm, struct clk_hw **prov
 
 	snprintf(clk_name, sizeof(clk_name), "dsi%dpll", pll_28nm->phy->id);
 	hw = devm_clk_hw_register_divider_parent_hw(dev, clk_name,
-			&pll_28nm->clk_hw, 0, pll_28nm->phy->pll_base +
+			&pll_28nm->clk_hw, CLK_GET_RATE_NOCACHE,
+			pll_28nm->phy->pll_base +
 				REG_DSI_28nm_PHY_PLL_POSTDIV3_CFG,
 			0, 8, 0, NULL);
 	if (IS_ERR(hw))
@@ -772,6 +801,7 @@ static int dsi_pll_28nm_init(struct msm_dsi_phy *phy)
 		return -ENOMEM;
 
 	pll_28nm->phy = phy;
+	pll_28nm->cached_state.postdiv3 = 2;
 
 	ret = pll_28nm_register(pll_28nm, phy->provided_clocks->hws);
 	if (ret) {
