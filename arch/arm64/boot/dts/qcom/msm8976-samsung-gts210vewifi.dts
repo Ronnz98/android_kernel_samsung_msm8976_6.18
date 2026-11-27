@@ -869,7 +869,8 @@
 	mss-supply = <&pm8950_s1>;
 	pll-supply = <&pm8950_l7>;
 
-	status = "okay";
+	/* Wi-Fi-only SM-T813 has no cellular modem; keeping enabled blocks GCC sync_state */
+	status = "disabled";
 };
 
 &venus {
