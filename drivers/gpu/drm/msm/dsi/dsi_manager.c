@@ -26,6 +26,7 @@ struct msm_dsi_manager {
 	bool is_bonded_dsi;
 	bool is_sync_needed;
 	bool host_enabled;
+	bool phys_enabled;
 	int master_dsi_link_id;
 };
 
@@ -148,7 +149,8 @@ dsi_mgr_phy_enable(int id,
 	 * and enable both PHYs before any PLL clock operation.
 	 */
 	if (IS_BONDED_DSI() && mdsi && sdsi) {
-		if (!mdsi->phy_enabled && !sdsi->phy_enabled) {
+		if (!mdsi->phy_enabled && !sdsi->phy_enabled &&
+		    !msm_dsim_glb.phys_enabled) {
 			msm_dsi_host_reset_phy(mdsi->host);
 			msm_dsi_host_reset_phy(sdsi->host);
 
@@ -162,6 +164,7 @@ dsi_mgr_phy_enable(int id,
 				msm_dsi_phy_disable(mdsi->phy);
 				return ret;
 			}
+			msm_dsim_glb.phys_enabled = true;
 		}
 	} else {
 		msm_dsi_host_reset_phy(msm_dsi->host);
@@ -185,13 +188,16 @@ static void dsi_mgr_phy_disable(int id)
 	 * In bonded dsi configuration, the phy should be disabled for the
 	 * first controller only when the second controller is disabled.
 	 */
-	msm_dsi->phy_enabled = false;
 	if (IS_BONDED_DSI() && mdsi && sdsi) {
-		if (!mdsi->phy_enabled && !sdsi->phy_enabled) {
+		msm_dsi->phy_enabled = false;
+		if (!mdsi->phy_enabled && !sdsi->phy_enabled &&
+		    msm_dsim_glb.phys_enabled) {
+			msm_dsim_glb.phys_enabled = false;
 			msm_dsi_phy_disable(sdsi->phy);
 			msm_dsi_phy_disable(mdsi->phy);
 		}
-	} else {
+	} else if (msm_dsi->phy_enabled) {
+		msm_dsi->phy_enabled = false;
 		msm_dsi_phy_disable(msm_dsi->phy);
 	}
 }
