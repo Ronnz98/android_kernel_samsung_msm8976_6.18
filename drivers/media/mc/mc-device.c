@@ -63,7 +63,7 @@ static long media_device_get_info(struct media_device *dev, void *arg)
 
 	if (dev->driver_name[0])
 		strscpy(info->driver, dev->driver_name, sizeof(info->driver));
-	else
+	else if (dev->dev && dev->dev->driver)
 		strscpy(info->driver, dev->dev->driver->name,
 			sizeof(info->driver));
 
@@ -110,7 +110,7 @@ static long media_device_enum_entities(struct media_device *mdev, void *arg)
 	if (ent->name)
 		strscpy(entd->name, ent->name, sizeof(entd->name));
 	entd->type = ent->function;
-	entd->revision = 0;		/* Unused */
+	entd->revision = ent->revision;
 	entd->flags = ent->flags;
 	entd->group_id = ent->group_id;
 	entd->pads = ent->num_pads;
