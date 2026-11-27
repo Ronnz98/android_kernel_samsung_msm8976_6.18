@@ -23,6 +23,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/pm.h>
+#include <linux/regulator/consumer.h>
 #include <linux/sensor/sensors_core.h>
 #include <linux/sysfs.h>
 #include <linux/workqueue.h>
@@ -89,6 +90,12 @@ enum cs5032_scan_index {
 	},								\
 }
 
+static const struct iio_event_spec cs5032_stub_event = {
+	.type = IIO_EV_TYPE_THRESH,
+	.dir = IIO_EV_DIR_EITHER,
+	.mask_separate = 0,
+};
+
 static const struct iio_chan_spec cs5032_light_channels[] = {
 	CS5032_COLOR_CHANNEL(RED, CS5032_SCAN_LIGHT_CH_RED),
 	CS5032_COLOR_CHANNEL(GREEN, CS5032_SCAN_LIGHT_CH_GREEN),
@@ -106,6 +113,8 @@ static const struct iio_chan_spec cs5032_light_channels[] = {
 			.storagebits = 32,
 			.shift = 0,
 		},
+		.event_spec = &cs5032_stub_event,
+		.num_event_specs = 1,
 	},
 	IIO_CHAN_SOFT_TIMESTAMP(CS5032_SCAN_LIGHT_TIMESTAMP),
 };
@@ -125,23 +134,73 @@ struct cs5032_data {
 	int auto_gain;
 	u16 color[4];
 	s32 lux;
+	int log_count;
 	bool enabled;
 };
 
 static int cs5032_reg_read(struct cs5032_data *data, u8 reg, u8 *val)
 {
-	int ret = i2c_smbus_read_byte_data(data->client, reg);
+	struct i2c_msg msg[2] = {
+		{
+			.addr = data->client->addr,
+			.flags = 0,
+			.len = 1,
+			.buf = &reg,
+		},
+		{
+			.addr = data->client->addr,
+			.flags = I2C_M_RD,
+			.len = 1,
+			.buf = val,
+		},
+	};
+	int ret;
 
+	ret = i2c_transfer(data->client->adapter, msg, 2);
 	if (ret < 0)
 		return ret;
+	return ret == 2 ? 0 : -EIO;
+}
 
-	*val = (u8)ret;
-	return 0;
+static int cs5032_reg_read_block(struct cs5032_data *data, u8 reg, u8 *buf, u8 len)
+{
+	struct i2c_msg msg[2] = {
+		{
+			.addr = data->client->addr,
+			.flags = 0,
+			.len = 1,
+			.buf = &reg,
+		},
+		{
+			.addr = data->client->addr,
+			.flags = I2C_M_RD,
+			.len = len,
+			.buf = buf,
+		},
+	};
+	int ret;
+
+	ret = i2c_transfer(data->client->adapter, msg, 2);
+	if (ret < 0)
+		return ret;
+	return ret == 2 ? 0 : -EIO;
 }
 
 static int cs5032_reg_write(struct cs5032_data *data, u8 reg, u8 val)
 {
-	return i2c_smbus_write_byte_data(data->client, reg, val);
+	u8 w_buf[2] = { reg, val };
+	struct i2c_msg msg = {
+		.addr = data->client->addr,
+		.flags = 0,
+		.len = 2,
+		.buf = w_buf,
+	};
+	int ret;
+
+	ret = i2c_transfer(data->client->adapter, &msg, 1);
+	if (ret < 0)
+		return ret;
+	return ret == 1 ? 0 : -EIO;
 }
 
 static int cs5032_set_algain(struct cs5032_data *data, u8 algain)
@@ -193,8 +252,8 @@ static int cs5032_get_als_value(struct cs5032_data *data)
 	s64 max_val, lux_val;
 	int gain, ret;
 
-	ret = i2c_smbus_read_i2c_block_data(data->client, CS5032_REG_RED_DATA_LOW,
-					    sizeof(buf), buf);
+	ret = cs5032_reg_read_block(data, CS5032_REG_RED_DATA_LOW,
+				    buf, sizeof(buf));
 	if (ret < 0)
 		return ret;
 
@@ -234,6 +293,14 @@ static int cs5032_get_als_value(struct cs5032_data *data)
 	data->lux = lux_val < 0 ? 0 : (s32)lux_val;
 
 	cs5032_reg_write(data, CS5032_REG_SYS_INTSTATUS, 0x00);
+
+	if (data->log_count < 3) {
+		dev_dbg(&data->client->dev,
+			"sample#%d: R=%u G=%u B=%u C=%u lux=%d gain=%d\n",
+			data->log_count, r_val, g_val, b_val, c_val,
+			data->lux, data->auto_gain);
+		data->log_count++;
+	}
 	return 0;
 }
 
@@ -244,6 +311,7 @@ static int cs5032_enable_locked(struct cs5032_data *data)
 	if (data->enabled)
 		return 0;
 
+	data->log_count = 0;
 	ret = cs5032_set_mode(data, CS5032_SYS_ALS_ENABLE);
 	if (ret < 0)
 		return ret;
@@ -399,7 +467,8 @@ static irqreturn_t cs5032_trigger_handler(int irq, void *p)
 		scan.chans[j++] = data->lux;
 	mutex_unlock(&data->data_lock);
 
-	iio_push_to_buffers_with_timestamp(indio_dev, &scan, pf->timestamp);
+	iio_push_to_buffers_with_timestamp(indio_dev, &scan,
+					   ktime_get_boottime_ns());
 	iio_trigger_notify_done(indio_dev->trig);
 
 	return IRQ_HANDLED;
@@ -508,6 +577,11 @@ static int cs5032_probe(struct i2c_client *client)
 	INIT_DELAYED_WORK(&data->work, cs5032_work_func);
 	i2c_set_clientdata(client, data);
 
+	ret = devm_regulator_get_enable_optional(&client->dev, "vdd");
+	if (ret < 0 && ret != -ENODEV)
+		return dev_err_probe(&client->dev, ret,
+				     "failed to get vdd supply\n");
+
 	/* Soft-reset chip to verify I2C communication */
 	ret = cs5032_set_mode(data, CS5032_SYS_RST_ENABLE);
 	if (ret < 0) {
@@ -541,6 +615,7 @@ static int cs5032_probe(struct i2c_client *client)
 		return ret;
 
 	indio_dev->trig = iio_trigger_get(data->trig);
+	iio_device_set_clock(indio_dev, CLOCK_BOOTTIME);
 
 	ret = iio_device_register(indio_dev);
 	if (ret)
