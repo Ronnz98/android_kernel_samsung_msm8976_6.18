@@ -478,8 +478,6 @@
 		regulator-max-microvolt = <1165000>;
 		regulator-enable-ramp-delay = <500>;
 		regulator-name = "vdd_gfx";
-		/* Hack this on until the gpu driver is ready for it */
-		regulator-always-on;
 	};
 };
 
