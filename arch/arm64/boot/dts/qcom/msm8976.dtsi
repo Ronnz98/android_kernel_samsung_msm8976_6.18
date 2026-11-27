@@ -466,7 +466,15 @@
 		ranges;
 
 		ext-region@85b00000 {
-			reg = <0x0 0x85b00000 0x0 0x500000>;
+			/*
+			 * Samsung MSM8976 QSEE secapp-region spans the full 8 MiB
+			 * 0x85b00000..0x86300000 right up to smem@86300000 (stock
+			 * 3.10 msm8976.dtsi qseecom@85b00000 reg = <0x85b00000 0x800000>).
+			 * Leaving 0x86000000..0x86300000 unreserved causes QSEE XPU
+			 * bus lockups when multiple trustlets (keymaster + securefp +
+			 * authhat) are loaded concurrently.
+			 */
+			reg = <0x0 0x85b00000 0x0 0x800000>;
 			no-map;
 		};
 
