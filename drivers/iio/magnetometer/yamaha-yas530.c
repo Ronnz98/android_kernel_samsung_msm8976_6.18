@@ -22,6 +22,7 @@
  *
  * Author: Linus Walleij <linus.walleij@linaro.org>
  */
+#include <linux/atomic.h>
 #include <linux/bitfield.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
@@ -37,9 +38,12 @@
 #include <linux/regulator/consumer.h>
 #include <linux/random.h>
 #include <linux/units.h>
+#include <linux/workqueue.h>
 
 #include <linux/iio/buffer.h>
 #include <linux/iio/iio.h>
+#include <linux/iio/sysfs.h>
+#include <linux/iio/trigger.h>
 #include <linux/iio/trigger_consumer.h>
 #include <linux/iio/triggered_buffer.h>
 
@@ -130,6 +134,19 @@
 #define YAS537_LCK_MASK_GET		GENMASK(3, 0)
 #define YAS537_OC_MASK_GET		GENMASK(5, 0)
 
+/* Registers and constants used by YAS539 (MS-3S) */
+#define YAS539_DEVICE_ID		0x08
+#define YAS539_REG_CMDR			0x81
+#define YAS539_REG_RCOILR		0x82
+#define YAS539_REG_INTRVLR		0x83
+#define YAS539_REG_RCAUTOR		0x85
+#define YAS539_REG_AVRR			0x87
+#define YAS539_REG_SRSTR		0x90
+#define YAS539_REG_ADCCALR		0x91
+#define YAS539_REG_TRMR			0x9F
+#define YAS539_REG_RCDRVR		0xA0
+#define YAS539_REG_RCCURR		0xAA
+
 /* Turn off device regulators etc after 5 seconds of inactivity */
 #define YAS5XX_AUTOSUSPEND_DELAY_MS	5000
 
@@ -138,6 +155,7 @@ enum chip_ids {
 	yas532,
 	yas533,
 	yas537,
+	yas539,
 };
 
 static const int yas530_volatile_reg[] = {
@@ -230,6 +248,11 @@ struct yas5xx {
 	struct regulator_bulk_data regs[2];
 	struct gpio_desc *reset;
 	struct mutex lock;
+	struct iio_trigger *trig;
+	struct delayed_work poll_work;
+	atomic_t trig_enabled;
+	int sampling_freq_hz;
+	int poll_delay_ms;
 	/*
 	 * The scanout is 4 x 32 bits in CPU endianness.
 	 * Ensure timestamp is naturally aligned
@@ -238,6 +261,10 @@ struct yas5xx {
 		s32 channels[4];
 		aligned_s64 ts;
 	} scan;
+	struct {
+		s32 channels[3];
+		aligned_s64 ts;
+	} scan_3axis;
 };
 
 /* On YAS530 the x, y1 and y2 values are 12 bits */
@@ -608,6 +635,140 @@ static int yas537_get_measure(struct yas5xx *yas5xx, s32 *to, s32 *xo, s32 *yo, 
 	return 0;
 }
 
+static int yas539_get_measure(struct yas5xx *yas5xx, s32 *to, s32 *xo, s32 *yo, s32 *zo)
+{
+	unsigned int busy;
+	u8 data[8];
+	u16 t, xy1y2[3];
+	s32 h[3];
+	int i, ret;
+
+	mutex_lock(&yas5xx->lock);
+
+	ret = regmap_write(yas5xx->map, YAS539_REG_CMDR, 0x81);
+	if (ret < 0)
+		goto out_unlock;
+
+	ret = regmap_read_poll_timeout(yas5xx->map, YAS5XX_MEASURE_DATA + 2, busy,
+				       !(busy & YAS5XX_MEASURE_DATA_BUSY),
+				       500, 20000);
+	if (ret) {
+		dev_err(yas5xx->dev, "timeout waiting for YAS539 measurement\n");
+		goto out_unlock;
+	}
+
+	ret = regmap_bulk_read(yas5xx->map, YAS5XX_MEASURE_DATA, data, sizeof(data));
+	if (ret)
+		goto out_unlock;
+
+	mutex_unlock(&yas5xx->lock);
+
+	t = get_unaligned_be16(&data[0]);
+	xy1y2[0] = ((data[2] & 0x7f) << 8) | data[3];
+	xy1y2[1] = ((data[4] & 0x7f) << 8) | data[5];
+	xy1y2[2] = ((data[6] & 0x7f) << 8) | data[7];
+
+	/* Sensitivity temperature correction (stock Yamaha YAS539 formula) */
+	for (i = 0; i < 3; i++) {
+		s32 denom = 100000 - 11 * ((s32)t - 8170);
+
+		h[i] = (s32)xy1y2[i] - 16384;
+		if (denom != 0)
+			h[i] = (s32)div_s64((s64)100000 * h[i], denom);
+		xy1y2[i] = clamp(h[i], -16384, 16383) + 16384;
+	}
+
+	*to = yas5xx_calc_temperature(yas5xx, t);
+	/* Magnetic flux density in nanotesla (nT) */
+	h[0] = ((s32)xy1y2[0] - 16384) * 150;
+	h[1] = ((s32)xy1y2[1] - (s32)xy1y2[2]) * 866 / 10;
+	h[2] = (-(s32)xy1y2[1] - (s32)xy1y2[2] + 32768) * 150;
+
+	/* Apply DT mount-matrix orientation for Android HAL compatibility */
+	{
+		s32 m[9];
+		bool valid = true;
+
+		for (i = 0; i < 9; i++) {
+			if (!yas5xx->orientation.rotation[i] ||
+			    kstrtoint(yas5xx->orientation.rotation[i], 10, &m[i])) {
+				valid = false;
+				break;
+			}
+		}
+		if (valid) {
+			*xo = m[0] * h[0] + m[1] * h[1] + m[2] * h[2];
+			*yo = m[3] * h[0] + m[4] * h[1] + m[5] * h[2];
+			*zo = m[6] * h[0] + m[7] * h[1] + m[8] * h[2];
+		} else {
+			*xo = h[0];
+			*yo = h[1];
+			*zo = h[2];
+		}
+	}
+
+	return 0;
+
+out_unlock:
+	mutex_unlock(&yas5xx->lock);
+	return ret;
+}
+
+static int yas539_get_calibration_data(struct yas5xx *yas5xx)
+{
+	yas5xx->version = 0;
+	return 0;
+}
+
+static void yas539_dump_calibration(struct yas5xx *yas5xx)
+{
+}
+
+static int yas539_power_on(struct yas5xx *yas5xx)
+{
+	int ret;
+
+	/* Soft reset */
+	ret = regmap_write(yas5xx->map, YAS539_REG_SRSTR, 0x80);
+	if (ret)
+		return ret;
+	usleep_range(150, 300);
+
+	/* Stock Yamaha YAS539 initialization sequence */
+	ret = regmap_write(yas5xx->map, YAS539_REG_ADCCALR, 0x03);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_ADCCALR + 1, 0xe0);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_TRMR, 0xff);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_RCAUTOR, 0x8a);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_RCCURR, 0x03);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_INTRVLR, 0x00);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_AVRR, 0x05);
+	if (ret)
+		return ret;
+
+	/* Reset coil actuation */
+	ret = regmap_write(yas5xx->map, YAS539_REG_RCDRVR, 0x01);
+	if (ret)
+		return ret;
+	ret = regmap_write(yas5xx->map, YAS539_REG_RCOILR, 0x0a);
+	if (ret)
+		return ret;
+	usleep_range(65, 200);
+
+	return 0;
+}
+
 static int yas5xx_read_raw(struct iio_dev *indio_dev,
 			   struct iio_chan_spec const *chan,
 			   int *val, int *val2,
@@ -668,6 +829,15 @@ static void yas5xx_fill_buffer(struct iio_dev *indio_dev)
 		dev_err(yas5xx->dev, "error refilling buffer\n");
 		return;
 	}
+	if (ci->devid == YAS539_DEVICE_ID) {
+		yas5xx->scan_3axis.channels[0] = x;
+		yas5xx->scan_3axis.channels[1] = y;
+		yas5xx->scan_3axis.channels[2] = z;
+		iio_push_to_buffers_with_ts(indio_dev, &yas5xx->scan_3axis,
+					    sizeof(yas5xx->scan_3axis),
+					    ktime_get_boottime_ns());
+		return;
+	}
 	yas5xx->scan.channels[0] = t;
 	yas5xx->scan.channels[1] = x;
 	yas5xx->scan.channels[2] = y;
@@ -675,6 +845,86 @@ static void yas5xx_fill_buffer(struct iio_dev *indio_dev)
 	iio_push_to_buffers_with_ts(indio_dev, &yas5xx->scan, sizeof(yas5xx->scan),
 				    iio_get_time_ns(indio_dev));
 }
+
+static void yas5xx_poll_work_func(struct work_struct *work)
+{
+	struct yas5xx *yas5xx = container_of(work, struct yas5xx, poll_work.work);
+
+	if (!atomic_read(&yas5xx->trig_enabled))
+		return;
+
+	iio_trigger_poll_nested(yas5xx->trig);
+
+	if (atomic_read(&yas5xx->trig_enabled))
+		schedule_delayed_work(&yas5xx->poll_work,
+				      msecs_to_jiffies(yas5xx->poll_delay_ms));
+}
+
+static int yas5xx_trigger_set_state(struct iio_trigger *trig, bool state)
+{
+	struct iio_dev *indio_dev = iio_trigger_get_drvdata(trig);
+	struct yas5xx *yas5xx = iio_priv(indio_dev);
+
+	if (state) {
+		if (!atomic_cmpxchg(&yas5xx->trig_enabled, 0, 1))
+			schedule_delayed_work(&yas5xx->poll_work, 0);
+	} else {
+		if (atomic_cmpxchg(&yas5xx->trig_enabled, 1, 0))
+			cancel_delayed_work_sync(&yas5xx->poll_work);
+	}
+
+	return 0;
+}
+
+static const struct iio_trigger_ops yas5xx_trigger_ops = {
+	.set_trigger_state = yas5xx_trigger_set_state,
+};
+
+static ssize_t yas5xx_sampling_frequency_show(struct device *dev,
+					      struct device_attribute *attr,
+					      char *buf)
+{
+	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
+	struct yas5xx *yas5xx = iio_priv(indio_dev);
+
+	return sysfs_emit(buf, "%d\n", yas5xx->sampling_freq_hz);
+}
+
+static ssize_t yas5xx_sampling_frequency_store(struct device *dev,
+					       struct device_attribute *attr,
+					       const char *buf, size_t count)
+{
+	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
+	struct yas5xx *yas5xx = iio_priv(indio_dev);
+	int freq, delay_ms, ret;
+
+	ret = kstrtoint(buf, 10, &freq);
+	if (ret || freq <= 0)
+		return count;
+
+	if (freq > 100)
+		freq = 100;
+	delay_ms = MSEC_PER_SEC / freq;
+	if (delay_ms < 10)
+		delay_ms = 10;
+
+	yas5xx->sampling_freq_hz = freq;
+	yas5xx->poll_delay_ms = delay_ms;
+	return count;
+}
+
+static IIO_DEVICE_ATTR(sampling_frequency, 0644,
+		       yas5xx_sampling_frequency_show,
+		       yas5xx_sampling_frequency_store, 0);
+
+static struct attribute *yas5xx_iio_attrs[] = {
+	&iio_dev_attr_sampling_frequency.dev_attr.attr,
+	NULL,
+};
+
+static const struct attribute_group yas5xx_iio_attr_group = {
+	.attrs = yas5xx_iio_attrs,
+};
 
 static irqreturn_t yas5xx_handle_trigger(int irq, void *p)
 {
@@ -739,10 +989,46 @@ static const struct iio_chan_spec yas5xx_channels[] = {
 	IIO_CHAN_SOFT_TIMESTAMP(4),
 };
 
+static const struct iio_event_spec yas5xx_stub_event = {
+	.type = IIO_EV_TYPE_THRESH,
+	.dir = IIO_EV_DIR_EITHER,
+	.mask_separate = 0,
+};
+
+#define YAS539_AXIS_CHANNEL(axis, addr_idx, scan_idx)			\
+	{								\
+		.type = IIO_MAGN,					\
+		.modified = 1,						\
+		.channel2 = IIO_MOD_##axis,				\
+		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) |		\
+			BIT(IIO_CHAN_INFO_SCALE),			\
+		.ext_info = yas5xx_ext_info,				\
+		.address = addr_idx,					\
+		.scan_index = scan_idx,					\
+		.scan_type = {						\
+			.sign = 's',					\
+			.realbits = 32,					\
+			.storagebits = 32,				\
+			.endianness = IIO_CPU,				\
+		},							\
+		.event_spec = &yas5xx_stub_event,			\
+		.num_event_specs = 1,					\
+	}
+
+static const struct iio_chan_spec yas539_channels[] = {
+	YAS539_AXIS_CHANNEL(X, 1, 0),
+	YAS539_AXIS_CHANNEL(Y, 2, 1),
+	YAS539_AXIS_CHANNEL(Z, 3, 2),
+	IIO_CHAN_SOFT_TIMESTAMP(3),
+};
+
+static const unsigned long yas539_scan_masks[] = { GENMASK(2, 0), 0 };
+
 static const unsigned long yas5xx_scan_masks[] = { GENMASK(3, 0), 0 };
 
 static const struct iio_info yas5xx_info = {
 	.read_raw = &yas5xx_read_raw,
+	.attrs = &yas5xx_iio_attr_group,
 };
 
 static bool yas5xx_volatile_reg(struct device *dev, unsigned int reg)
@@ -1381,6 +1667,20 @@ static const struct yas5xx_chip_info yas5xx_chip_info_tbl[] = {
 		/* .measure_offets is not needed for yas537 */
 		.power_on = yas537_power_on,
 	},
+	[yas539] = {
+		.devid = YAS539_DEVICE_ID,
+		.product_name = "YAS539 MS-3S",
+		.version_names = { "v0", "v1" },
+		.volatile_reg = yas537_volatile_reg,
+		.volatile_reg_qty = ARRAY_SIZE(yas537_volatile_reg),
+		.scaling_val2 = 1000, /* nanotesla to microtesla (matches Samsung HAL) */
+		.t_ref = 8170, /* counts */
+		.min_temp_x10 = -3860,
+		.get_measure = yas539_get_measure,
+		.get_calibration_data = yas539_get_calibration_data,
+		.dump_calibration = yas539_dump_calibration,
+		.power_on = yas539_power_on,
+	},
 };
 
 static int yas5xx_probe(struct i2c_client *i2c)
@@ -1467,12 +1767,22 @@ static int yas5xx_probe(struct i2c_client *i2c)
 	}
 
 	indio_dev->info = &yas5xx_info;
-	indio_dev->available_scan_masks = yas5xx_scan_masks;
 	indio_dev->modes = INDIO_DIRECT_MODE;
 	if (device_property_read_string(dev, "samsung,iio-name", &indio_dev->name))
 		indio_dev->name = id->name;
-	indio_dev->channels = yas5xx_channels;
-	indio_dev->num_channels = ARRAY_SIZE(yas5xx_channels);
+	if (ci->devid == YAS539_DEVICE_ID) {
+		indio_dev->available_scan_masks = yas539_scan_masks;
+		indio_dev->channels = yas539_channels;
+		indio_dev->num_channels = ARRAY_SIZE(yas539_channels);
+	} else {
+		indio_dev->available_scan_masks = yas5xx_scan_masks;
+		indio_dev->channels = yas5xx_channels;
+		indio_dev->num_channels = ARRAY_SIZE(yas5xx_channels);
+	}
+
+	yas5xx->sampling_freq_hz = 20;
+	yas5xx->poll_delay_ms = 50;
+	INIT_DELAYED_WORK(&yas5xx->poll_work, yas5xx_poll_work_func);
 
 	ret = iio_triggered_buffer_setup(indio_dev, NULL,
 					 yas5xx_handle_trigger,
@@ -1481,6 +1791,21 @@ static int yas5xx_probe(struct i2c_client *i2c)
 		dev_err_probe(dev, ret, "triggered buffer setup failed\n");
 		goto assert_reset;
 	}
+
+	yas5xx->trig = devm_iio_trigger_alloc(dev, "%s-dev%d",
+					      indio_dev->name,
+					      iio_device_id(indio_dev));
+	if (!yas5xx->trig) {
+		ret = -ENOMEM;
+		goto cleanup_buffer;
+	}
+	yas5xx->trig->ops = &yas5xx_trigger_ops;
+	iio_trigger_set_drvdata(yas5xx->trig, indio_dev);
+	ret = devm_iio_trigger_register(dev, yas5xx->trig);
+	if (ret)
+		goto cleanup_buffer;
+	indio_dev->trig = iio_trigger_get(yas5xx->trig);
+	iio_device_set_clock(indio_dev, CLOCK_BOOTTIME);
 
 	ret = iio_device_register(indio_dev);
 	if (ret) {
@@ -1515,6 +1840,8 @@ static void yas5xx_remove(struct i2c_client *i2c)
 	struct yas5xx *yas5xx = iio_priv(indio_dev);
 	struct device *dev = &i2c->dev;
 
+	atomic_set(&yas5xx->trig_enabled, 0);
+	cancel_delayed_work_sync(&yas5xx->poll_work);
 	iio_device_unregister(indio_dev);
 	iio_triggered_buffer_cleanup(indio_dev);
 	/*
@@ -1584,6 +1911,7 @@ static const struct i2c_device_id yas5xx_id[] = {
 	{"yas532", (kernel_ulong_t)&yas5xx_chip_info_tbl[yas532] },
 	{"yas533", (kernel_ulong_t)&yas5xx_chip_info_tbl[yas533] },
 	{"yas537", (kernel_ulong_t)&yas5xx_chip_info_tbl[yas537] },
+	{"yas539", (kernel_ulong_t)&yas5xx_chip_info_tbl[yas539] },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, yas5xx_id);
@@ -1593,6 +1921,7 @@ static const struct of_device_id yas5xx_of_match[] = {
 	{ .compatible = "yamaha,yas532", &yas5xx_chip_info_tbl[yas532] },
 	{ .compatible = "yamaha,yas533", &yas5xx_chip_info_tbl[yas533] },
 	{ .compatible = "yamaha,yas537", &yas5xx_chip_info_tbl[yas537] },
+	{ .compatible = "yamaha,yas539", &yas5xx_chip_info_tbl[yas539] },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, yas5xx_of_match);
