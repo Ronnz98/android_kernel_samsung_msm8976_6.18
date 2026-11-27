@@ -302,6 +302,8 @@ struct rproc {
 	struct idr notifyids;
 	int index;
 	struct work_struct crash_handler;
+	struct delayed_work auto_boot_work;
+	unsigned int auto_boot_retries;
 	unsigned int crash_cnt;
 	bool recovery_disabled;
 	int max_notifyid;

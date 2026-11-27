@@ -1657,27 +1657,34 @@ disable_iommu:
 	return ret;
 }
 
-/*
- * take a firmware and boot it up.
- *
- * Note: this function is called asynchronously upon registration of the
- * remote processor (so we must wait until it completes before we try
- * to unregister the device. one other option is just to use kref here,
- * that might be cleaner).
- */
-static void rproc_auto_boot_callback(const struct firmware *fw, void *context)
+static void rproc_auto_boot_work_fn(struct work_struct *work)
 {
-	struct rproc *rproc = context;
+	struct rproc *rproc = container_of(to_delayed_work(work),
+					   struct rproc, auto_boot_work);
+	const struct firmware *fw = NULL;
+	int ret;
 
-	rproc_boot(rproc);
+	if (!rproc->auto_boot || rproc->state != RPROC_OFFLINE)
+		return;
+
+	ret = request_firmware_direct(&fw, rproc->firmware, &rproc->dev);
+	if (ret) {
+		if (rproc->auto_boot_retries++ < 240)
+			schedule_delayed_work(&rproc->auto_boot_work,
+					      msecs_to_jiffies(500));
+		else
+			dev_err(&rproc->dev,
+				"auto-boot timed out waiting for %s\n",
+				rproc->firmware);
+		return;
+	}
 
 	release_firmware(fw);
+	rproc_boot(rproc);
 }
 
 static int rproc_trigger_auto_boot(struct rproc *rproc)
 {
-	int ret;
-
 	/*
 	 * Since the remote processor is in a detached state, it has already
 	 * been booted by another entity.  As such there is no point in waiting
@@ -1688,16 +1695,15 @@ static int rproc_trigger_auto_boot(struct rproc *rproc)
 		return rproc_boot(rproc);
 
 	/*
-	 * We're initiating an asynchronous firmware loading, so we can
-	 * be built-in kernel code, without hanging the boot process.
+	 * Kick off the direct-read retry worker instead of
+	 * request_firmware_nowait(), which activates the sysfs fallback
+	 * loader (blocking 60s or indefinitely when early-boot firmware
+	 * partitions like /firmware-modem are not yet mounted).
 	 */
-	ret = request_firmware_nowait(THIS_MODULE, FW_ACTION_UEVENT,
-				      rproc->firmware, &rproc->dev, GFP_KERNEL,
-				      rproc, rproc_auto_boot_callback);
-	if (ret < 0)
-		dev_err(&rproc->dev, "request_firmware_nowait err: %d\n", ret);
+	rproc->auto_boot_retries = 0;
+	schedule_delayed_work(&rproc->auto_boot_work, 0);
 
-	return ret;
+	return 0;
 }
 
 static int rproc_stop(struct rproc *rproc, bool crashed)
@@ -2347,6 +2353,7 @@ int rproc_add(struct rproc *rproc)
 	return 0;
 
 rproc_remove_dev:
+	cancel_delayed_work_sync(&rproc->auto_boot_work);
 	cancel_work_sync(&rproc->crash_handler);
 	rproc_delete_debug_dir(rproc);
 	device_del(dev);
@@ -2538,6 +2545,7 @@ struct rproc *rproc_alloc(struct device *dev, const char *name,
 	INIT_LIST_HEAD(&rproc->dump_segments);
 
 	INIT_WORK(&rproc->crash_handler, rproc_crash_handler_work);
+	INIT_DELAYED_WORK(&rproc->auto_boot_work, rproc_auto_boot_work_fn);
 
 	rproc->state = RPROC_OFFLINE;
 
@@ -2604,6 +2612,7 @@ int rproc_del(struct rproc *rproc)
 	if (!rproc)
 		return -EINVAL;
 
+	cancel_delayed_work_sync(&rproc->auto_boot_work);
 	__rproc_shutdown(rproc, true);
 
 	mutex_lock(&rproc->lock);
