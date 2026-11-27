@@ -1449,8 +1449,10 @@
 			power-domains = <&gcc VENUS_GDSC>;
 			clocks = <&gcc GCC_VENUS0_VCODEC0_CLK>,
 				 <&gcc GCC_VENUS0_AHB_CLK>,
-				 <&gcc GCC_VENUS0_AXI_CLK>;
-			clock-names = "core", "iface", "bus";
+				 <&gcc GCC_VENUS0_AXI_CLK>,
+				 <&gcc GCC_VENUS_TBU_CLK>,
+				 <&gcc GCC_VENUS_1_TBU_CLK>;
+			clock-names = "core", "iface", "bus", "tbu", "tbu_1";
 			iommus = <&apps_iommu 21>;
 			memory-region = <&venus_mem>;
 			interconnects = <&snoc_mm MAS_VENUS_0 RPM_ALWAYS_TAG
