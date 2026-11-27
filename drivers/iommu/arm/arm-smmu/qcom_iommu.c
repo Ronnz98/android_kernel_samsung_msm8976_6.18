@@ -53,7 +53,14 @@ struct qcom_iommu_ctx {
 	void __iomem		*base;
 	bool			 secure_init;
 	bool			 secured_ctx;
+	bool			 programmed;
 	u8			 asid;      /* asid and ctx bank # are 1:1 */
+	u64			 saved_ttbr0;
+	u32			 saved_tcr2;
+	u32			 saved_tcr;
+	u32			 saved_mair0;
+	u32			 saved_mair1;
+	u32			 saved_sctlr;
 	struct iommu_domain	*domain;
 };
 
@@ -274,22 +281,22 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 		iommu_writel(ctx, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
 
 		/* TTBRs */
-		iommu_writeq(ctx, ARM_SMMU_CB_TTBR0,
-				pgtbl_cfg.arm_lpae_s1_cfg.ttbr |
-				FIELD_PREP(ARM_SMMU_TTBRn_ASID, ctx->asid));
+		ctx->saved_ttbr0 = pgtbl_cfg.arm_lpae_s1_cfg.ttbr |
+				FIELD_PREP(ARM_SMMU_TTBRn_ASID, ctx->asid);
+		iommu_writeq(ctx, ARM_SMMU_CB_TTBR0, ctx->saved_ttbr0);
 		iommu_writeq(ctx, ARM_SMMU_CB_TTBR1, 0);
 
 		/* TCR */
-		iommu_writel(ctx, ARM_SMMU_CB_TCR2,
-				arm_smmu_lpae_tcr2(&pgtbl_cfg));
-		iommu_writel(ctx, ARM_SMMU_CB_TCR,
-			     arm_smmu_lpae_tcr(&pgtbl_cfg) | ARM_SMMU_TCR_EAE);
+		ctx->saved_tcr2 = arm_smmu_lpae_tcr2(&pgtbl_cfg);
+		ctx->saved_tcr = arm_smmu_lpae_tcr(&pgtbl_cfg) | ARM_SMMU_TCR_EAE;
+		iommu_writel(ctx, ARM_SMMU_CB_TCR2, ctx->saved_tcr2);
+		iommu_writel(ctx, ARM_SMMU_CB_TCR, ctx->saved_tcr);
 
 		/* MAIRs (stage-1 only) */
-		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR0,
-				pgtbl_cfg.arm_lpae_s1_cfg.mair);
-		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR1,
-				pgtbl_cfg.arm_lpae_s1_cfg.mair >> 32);
+		ctx->saved_mair0 = pgtbl_cfg.arm_lpae_s1_cfg.mair;
+		ctx->saved_mair1 = pgtbl_cfg.arm_lpae_s1_cfg.mair >> 32;
+		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR0, ctx->saved_mair0);
+		iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR1, ctx->saved_mair1);
 
 		/* SCTLR */
 		reg = ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE |
@@ -300,6 +307,8 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 		if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
 			reg |= ARM_SMMU_SCTLR_E;
 
+		ctx->saved_sctlr = reg;
+		ctx->programmed = true;
 		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, reg);
 
 		ctx->domain = domain;
@@ -408,6 +417,7 @@ static int qcom_iommu_identity_attach(struct iommu_domain *identity_domain,
 		/* Disable the context bank: */
 		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, 0);
 
+		ctx->programmed = false;
 		ctx->domain = NULL;
 	}
 	pm_runtime_put_sync(qcom_iommu->dev);
@@ -882,13 +892,50 @@ static int __maybe_unused qcom_iommu_resume(struct device *dev)
 {
 	struct qcom_iommu_dev *qcom_iommu = dev_get_drvdata(dev);
 	int ret;
+	unsigned int i;
 
 	ret = clk_bulk_prepare_enable(qcom_iommu->num_clks, qcom_iommu->clks);
 	if (ret < 0)
 		return ret;
 
-	if (dev->pm_domain)
-		return qcom_scm_restore_sec_cfg(qcom_iommu->sec_id, 0);
+	if (dev->pm_domain) {
+		ret = qcom_scm_restore_sec_cfg(qcom_iommu->sec_id, 0);
+		if (ret) {
+			clk_bulk_disable_unprepare(qcom_iommu->num_clks,
+						   qcom_iommu->clks);
+			return ret;
+		}
+
+		if (qcom_iommu->local_base)
+			writel_relaxed(0xffffffff,
+				       qcom_iommu->local_base + SMMU_INTR_SEL_NS);
+
+		/*
+		 * If the SMMU power domain (e.g. OXILI_CX_GDSC) collapsed,
+		 * context bank state was lost. Reprogram any active CBs whose
+		 * SCTLR.M bit was cleared by power collapse.
+		 */
+		for (i = 0; i <= qcom_iommu->max_asid; i++) {
+			struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[i];
+
+			if (!ctx || !ctx->domain || ctx->secured_ctx ||
+			    !ctx->programmed)
+				continue;
+			if (iommu_readl(ctx, ARM_SMMU_CB_SCTLR) & ARM_SMMU_SCTLR_M)
+				continue;
+
+			iommu_writel(ctx, ARM_SMMU_CB_SCTLR, 0);
+			iommu_writel(ctx, ARM_SMMU_CB_FAR, 0);
+			iommu_writel(ctx, ARM_SMMU_CB_FSR, ARM_SMMU_CB_FSR_FAULT);
+			iommu_writeq(ctx, ARM_SMMU_CB_TTBR0, ctx->saved_ttbr0);
+			iommu_writeq(ctx, ARM_SMMU_CB_TTBR1, 0);
+			iommu_writel(ctx, ARM_SMMU_CB_TCR2, ctx->saved_tcr2);
+			iommu_writel(ctx, ARM_SMMU_CB_TCR, ctx->saved_tcr);
+			iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR0, ctx->saved_mair0);
+			iommu_writel(ctx, ARM_SMMU_CB_S1_MAIR1, ctx->saved_mair1);
+			iommu_writel(ctx, ARM_SMMU_CB_SCTLR, ctx->saved_sctlr);
+		}
+	}
 
 	return ret;
 }
