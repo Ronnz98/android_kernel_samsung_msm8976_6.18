@@ -43,5 +43,13 @@ struct rt5659_platform_data {
 	enum rt5659_jd_src jd_src;
 };
 
+#if IS_ENABLED(CONFIG_SND_SOC_RT5659)
+void rt5659_sec_jack_set_micbias(bool on);
+void rt5659_register_jack_redetect(void (*cb)(void));
+#else
+static inline void rt5659_sec_jack_set_micbias(bool on) {}
+static inline void rt5659_register_jack_redetect(void (*cb)(void)) {}
+#endif
+
 #endif
 

@@ -1342,6 +1342,9 @@ int rt5659_set_jack_detect(struct snd_soc_component *component,
 {
 	struct rt5659_priv *rt5659 = snd_soc_component_get_drvdata(component);
 
+	if (rt5659->pdata.jd_src == RT5659_JD_NULL)
+		return 0;
+
 	rt5659->hs_jack = hs_jack;
 
 	rt5659_irq(0, rt5659);
@@ -3690,17 +3693,23 @@ static int rt5659_set_bias_level(struct snd_soc_component *component,
 		}
 		break;
 
-	case SND_SOC_BIAS_OFF:
+	case SND_SOC_BIAS_OFF: {
+		unsigned int anlg2 = 0;
+
 		regmap_update_bits(rt5659->regmap, RT5659_PWR_DIG_1,
 			RT5659_PWR_LDO, 0);
-		regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_1,
-			RT5659_PWR_MB | RT5659_PWR_VREF1 | RT5659_PWR_VREF2
-			| RT5659_PWR_FV1 | RT5659_PWR_FV2,
-			RT5659_PWR_MB | RT5659_PWR_VREF2);
+		regmap_read(rt5659->regmap, RT5659_PWR_ANLG_2, &anlg2);
+		if (!(anlg2 & RT5659_PWR_MB1)) {
+			regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_1,
+				RT5659_PWR_MB | RT5659_PWR_VREF1 | RT5659_PWR_VREF2
+				| RT5659_PWR_FV1 | RT5659_PWR_FV2,
+				RT5659_PWR_MB | RT5659_PWR_VREF2);
+		}
 		regmap_update_bits(rt5659->regmap, RT5659_DIG_MISC,
 			RT5659_DIG_GATE_CTRL, 0);
 		clk_disable_unprepare(rt5659->mclk);
 		break;
+	}
 
 	default:
 		break;
@@ -3709,6 +3718,88 @@ static int rt5659_set_bias_level(struct snd_soc_component *component,
 	return 0;
 }
 
+static DEFINE_MUTEX(rt5659_jack_bias_lock);
+static struct rt5659_priv *rt5659_global_priv;
+static void (*rt5659_jack_redetect_cb)(void);
+
+void rt5659_register_jack_redetect(void (*cb)(void))
+{
+	bool ready;
+
+	mutex_lock(&rt5659_jack_bias_lock);
+	rt5659_jack_redetect_cb = cb;
+	ready = (rt5659_global_priv != NULL);
+	mutex_unlock(&rt5659_jack_bias_lock);
+
+	if (ready && cb)
+		cb();
+}
+EXPORT_SYMBOL_GPL(rt5659_register_jack_redetect);
+
+void rt5659_sec_jack_set_micbias(bool on)
+{
+	struct rt5659_priv *rt5659;
+	struct snd_soc_dapm_context *dapm;
+	unsigned int r61 = 0, r63 = 0, r64 = 0, r65 = 0;
+
+	mutex_lock(&rt5659_jack_bias_lock);
+	rt5659 = rt5659_global_priv;
+	if (!rt5659 || !rt5659->regmap) {
+		mutex_unlock(&rt5659_jack_bias_lock);
+		pr_info("rt5659: sec_jack_set_micbias(%d) deferred (codec not ready)\n", on);
+		return;
+	}
+
+	dapm = rt5659->component ? snd_soc_component_get_dapm(rt5659->component) : NULL;
+	if (on) {
+		if (dapm) {
+			snd_soc_dapm_force_enable_pin(dapm, "LDO2");
+			snd_soc_dapm_force_enable_pin(dapm, "MICBIAS1");
+			snd_soc_dapm_sync(dapm);
+		}
+		regmap_update_bits(rt5659->regmap, RT5659_PWR_DIG_1,
+			RT5659_PWR_LDO, RT5659_PWR_LDO);
+		regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_1,
+			RT5659_PWR_MB | RT5659_PWR_VREF1 | RT5659_PWR_VREF2 |
+			RT5659_PWR_BG,
+			RT5659_PWR_MB | RT5659_PWR_VREF1 | RT5659_PWR_VREF2 |
+			RT5659_PWR_BG);
+		msleep(20);
+		regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_1,
+			RT5659_PWR_FV1 | RT5659_PWR_FV2,
+			RT5659_PWR_FV1 | RT5659_PWR_FV2);
+		regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_3,
+			RT5659_PWR_LDO2, RT5659_PWR_LDO2);
+		regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_2,
+			RT5659_PWR_MB1, RT5659_PWR_MB1);
+	} else {
+		if (dapm) {
+			snd_soc_dapm_disable_pin(dapm, "MICBIAS1");
+			snd_soc_dapm_disable_pin(dapm, "LDO2");
+			snd_soc_dapm_sync(dapm);
+		}
+		regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_2,
+			RT5659_PWR_MB1, 0);
+		regmap_read(rt5659->regmap, RT5659_PWR_DIG_1, &r61);
+		if (!(r61 & RT5659_PWR_LDO)) {
+			regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_3,
+				RT5659_PWR_LDO2, 0);
+			regmap_update_bits(rt5659->regmap, RT5659_PWR_ANLG_1,
+				RT5659_PWR_VREF1 | RT5659_PWR_FV1 |
+				RT5659_PWR_FV2 | RT5659_PWR_BG, 0);
+		}
+	}
+
+	regmap_read(rt5659->regmap, RT5659_PWR_DIG_1, &r61);
+	regmap_read(rt5659->regmap, RT5659_PWR_ANLG_1, &r63);
+	regmap_read(rt5659->regmap, RT5659_PWR_ANLG_2, &r64);
+	regmap_read(rt5659->regmap, RT5659_PWR_ANLG_3, &r65);
+	pr_debug("rt5659: sec_jack_set_micbias(%d) pwr=0x%04x/0x%04x/0x%04x/0x%04x\n",
+		 on, r61, r63, r64, r65);
+	mutex_unlock(&rt5659_jack_bias_lock);
+}
+EXPORT_SYMBOL_GPL(rt5659_sec_jack_set_micbias);
+
 static int rt5659_probe(struct snd_soc_component *component)
 {
 	struct snd_soc_dapm_context *dapm =
@@ -3716,6 +3807,9 @@ static int rt5659_probe(struct snd_soc_component *component)
 	struct rt5659_priv *rt5659 = snd_soc_component_get_drvdata(component);
 
 	rt5659->component = component;
+	mutex_lock(&rt5659_jack_bias_lock);
+	rt5659_global_priv = rt5659;
+	mutex_unlock(&rt5659_jack_bias_lock);
 
 	switch (rt5659->pdata.jd_src) {
 	case RT5659_JD_HDA_HEADER:
@@ -3734,6 +3828,11 @@ static int rt5659_probe(struct snd_soc_component *component)
 static void rt5659_remove(struct snd_soc_component *component)
 {
 	struct rt5659_priv *rt5659 = snd_soc_component_get_drvdata(component);
+
+	mutex_lock(&rt5659_jack_bias_lock);
+	if (rt5659_global_priv == rt5659)
+		rt5659_global_priv = NULL;
+	mutex_unlock(&rt5659_jack_bias_lock);
 
 	regmap_write(rt5659->regmap, RT5659_RESET, 0);
 }
@@ -4373,7 +4472,7 @@ static int rt5659_i2c_probe(struct i2c_client *i2c)
 		break;
 	}
 
-	if (i2c->irq) {
+	if (rt5659->pdata.jd_src != RT5659_JD_NULL && i2c->irq) {
 		ret = devm_request_threaded_irq(&i2c->dev, i2c->irq, NULL,
 			rt5659_irq, IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING
 			| IRQF_ONESHOT, "rt5659", rt5659);
@@ -4383,6 +4482,17 @@ static int rt5659_i2c_probe(struct i2c_client *i2c)
 		/* Enable IRQ output for GPIO1 pin any way */
 		regmap_update_bits(rt5659->regmap, RT5659_GPIO_CTRL_1,
 				   RT5659_GP1_PIN_MASK, RT5659_GP1_PIN_IRQ);
+	}
+
+	{
+		void (*cb)(void);
+
+		mutex_lock(&rt5659_jack_bias_lock);
+		rt5659_global_priv = rt5659;
+		cb = rt5659_jack_redetect_cb;
+		mutex_unlock(&rt5659_jack_bias_lock);
+		if (cb)
+			cb();
 	}
 
 	return devm_snd_soc_register_component(&i2c->dev,
