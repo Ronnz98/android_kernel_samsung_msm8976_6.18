@@ -909,6 +909,21 @@
 			status = "disabled";
 		};
 	};
+
+	/* Qualcomm QSEECOM TrustZone interface (stock msm8952.dtsi qseecom@85b00000) */
+	qseecom@85b00000 {
+		compatible = "qcom,qseecom-msm8976", "qcom,qseecom";
+		reg = <0x85b00000 0x800000>;
+		reg-names = "secapp-region";
+		qcom,appsbl-qseecom-support;
+		qcom,ce-opp-freq = <100000000>;
+		clocks = <&gcc CRYPTO_CLK_SRC>,
+			 <&gcc GCC_CRYPTO_CLK>,
+			 <&gcc GCC_CRYPTO_AHB_CLK>,
+			 <&gcc GCC_CRYPTO_AXI_CLK>;
+		clock-names = "core_clk_src", "core_clk",
+			      "iface_clk", "bus_clk";
+	};
 };
 
 &xo_board {
