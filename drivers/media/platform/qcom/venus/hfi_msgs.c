@@ -218,6 +218,7 @@ event_session_error(struct venus_core *core, struct venus_inst *inst,
 
 		inst->error = pkt->event_data1;
 		inst->ops->event_notify(inst, EVT_SESSION_ERROR, NULL);
+		complete(&inst->done);
 		break;
 	}
 }

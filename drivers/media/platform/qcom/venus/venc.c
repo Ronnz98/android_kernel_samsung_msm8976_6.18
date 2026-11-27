@@ -37,6 +37,11 @@ static const struct venus_format venc_formats[] = {
 		.num_planes = 1,
 		.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE,
 	},
+	[VENUS_FMT_NV21] = {
+		.pixfmt = V4L2_PIX_FMT_NV21,
+		.num_planes = 1,
+		.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE,
+	},
 	[VENUS_FMT_H264] = {
 		.pixfmt = V4L2_PIX_FMT_H264,
 		.num_planes = 1,
@@ -321,6 +326,7 @@ static int venc_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
 		pixmp->ycbcr_enc = inst->ycbcr_enc;
 		pixmp->quantization = inst->quantization;
 		pixmp->xfer_func = inst->xfer_func;
+		pixmp->plane_fmt[0].sizeimage = inst->output_buf_size;
 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		pixmp->width = inst->out_width;
 		pixmp->height = inst->out_height;
@@ -523,6 +529,8 @@ static int venc_subscribe_event(struct v4l2_fh *fh,
 	}
 }
 
+static int venc_pm_get_put(struct venus_inst *inst);
+
 static int
 venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
 {
@@ -533,6 +541,8 @@ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
 	ret = v4l2_m2m_ioctl_try_encoder_cmd(file, fh, cmd);
 	if (ret)
 		return ret;
+
+	venc_pm_get_put(inst);
 
 	mutex_lock(&inst->lock);
 
@@ -547,7 +557,13 @@ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
 
 		fdata.buffer_type = HFI_BUFFER_INPUT;
 		fdata.flags |= HFI_BUFFERFLAG_EOS;
-		fdata.device_addr = 0xdeadb000;
+		if (inst->core->eos_buf_da) {
+			fdata.device_addr = inst->core->eos_buf_da;
+			fdata.alloc_len = SZ_4K;
+			fdata.clnt_data = 0xffffffff;
+		} else {
+			fdata.device_addr = 0xdeadb000;
+		}
 
 		ret = hfi_session_process_buf(inst, &fdata);
 
@@ -702,7 +718,11 @@ static int venc_set_properties(struct venus_inst *inst)
 			return ret;
 
 		ptype = HFI_PROPERTY_PARAM_VENC_H264_ENTROPY_CONTROL;
-		entropy.entropy_mode = venc_v4l2_to_hfi(
+		if (ctr->profile.h264 == V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE ||
+		    ctr->profile.h264 == V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE)
+			entropy.entropy_mode = HFI_H264_ENTROPY_CAVLC;
+		else
+			entropy.entropy_mode = venc_v4l2_to_hfi(
 					  V4L2_CID_MPEG_VIDEO_H264_ENTROPY_MODE,
 					  ctr->h264_entropy_mode);
 		entropy.cabac_model = HFI_H264_CABAC_MODEL_0;
@@ -722,15 +742,17 @@ static int venc_set_properties(struct venus_inst *inst)
 		if (ret)
 			return ret;
 
-		ptype = HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8;
-		h264_transform.enable_type = 0;
-		if (ctr->profile.h264 == V4L2_MPEG_VIDEO_H264_PROFILE_HIGH ||
-		    ctr->profile.h264 == V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_HIGH)
-			h264_transform.enable_type = ctr->h264_8x8_transform;
+		if (IS_V4(inst->core) || IS_V6(inst->core)) {
+			ptype = HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8;
+			h264_transform.enable_type = 0;
+			if (ctr->profile.h264 == V4L2_MPEG_VIDEO_H264_PROFILE_HIGH ||
+			    ctr->profile.h264 == V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_HIGH)
+				h264_transform.enable_type = ctr->h264_8x8_transform;
 
-		ret = hfi_session_set_property(inst, ptype, &h264_transform);
-		if (ret)
-			return ret;
+			ret = hfi_session_set_property(inst, ptype, &h264_transform);
+			if (ret)
+				return ret;
+		}
 
 		if (ctr->layer_bitrate) {
 			unsigned int i;
@@ -873,7 +895,8 @@ static int venc_set_properties(struct venus_inst *inst)
 	}
 
 	if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H264 ||
-	    inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC) {
+	    inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC ||
+	    inst->fmt_cap->pixfmt == V4L2_PIX_FMT_MPEG4) {
 		ptype = HFI_PROPERTY_CONFIG_VENC_SYNC_FRAME_SEQUENCE_HEADER;
 		if (ctr->header_mode == V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE)
 			en.enable = 0;
@@ -887,9 +910,14 @@ static int venc_set_properties(struct venus_inst *inst)
 
 	ptype = HFI_PROPERTY_PARAM_VENC_SESSION_QP;
 	if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC) {
-		quant.qp_i = ctr->hevc_i_qp;
-		quant.qp_p = ctr->hevc_p_qp;
-		quant.qp_b = ctr->hevc_b_qp;
+		quant.qp_i = max_t(u32, ctr->hevc_i_qp, 2);
+		quant.qp_p = max_t(u32, ctr->hevc_p_qp, 2);
+		quant.qp_b = max_t(u32, ctr->hevc_b_qp, 2);
+	} else if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_MPEG4 ||
+		   inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H263) {
+		quant.qp_i = clamp_t(u32, ctr->h264_i_qp, 1, 31);
+		quant.qp_p = clamp_t(u32, ctr->h264_p_qp, 1, 31);
+		quant.qp_b = clamp_t(u32, ctr->h264_b_qp, 1, 31);
 	} else {
 		quant.qp_i = ctr->h264_i_qp;
 		quant.qp_p = ctr->h264_p_qp;
@@ -920,11 +948,15 @@ static int venc_set_properties(struct venus_inst *inst)
 		ptype = HFI_PROPERTY_PARAM_VENC_SESSION_QP_RANGE;
 
 		if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC) {
-			quant_range.min_qp = ctr->hevc_min_qp;
-			quant_range.max_qp = ctr->hevc_max_qp;
+			quant_range.min_qp = max_t(u32, ctr->hevc_min_qp, 2);
+			quant_range.max_qp = clamp_t(u32, ctr->hevc_max_qp, 2, 51);
 		} else if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_VP8) {
 			quant_range.min_qp = ctr->vp8_min_qp;
 			quant_range.max_qp = ctr->vp8_max_qp;
+		} else if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_MPEG4 ||
+			   inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H263) {
+			quant_range.min_qp = 1;
+			quant_range.max_qp = 31;
 		} else {
 			quant_range.min_qp = ctr->h264_min_qp;
 			quant_range.max_qp = ctr->h264_max_qp;
@@ -937,13 +969,15 @@ static int venc_set_properties(struct venus_inst *inst)
 	if (ret)
 		return ret;
 
-	ptype = HFI_PROPERTY_PARAM_VENC_LTRMODE;
-	ltr_mode.ltr_count = ctr->ltr_count;
-	ltr_mode.ltr_mode = HFI_LTR_MODE_MANUAL;
-	ltr_mode.trust_mode = 1;
-	ret = hfi_session_set_property(inst, ptype, &ltr_mode);
-	if (ret)
-		return ret;
+	if (ctr->ltr_count) {
+		ptype = HFI_PROPERTY_PARAM_VENC_LTRMODE;
+		ltr_mode.ltr_count = ctr->ltr_count;
+		ltr_mode.ltr_mode = HFI_LTR_MODE_MANUAL;
+		ltr_mode.trust_mode = 1;
+		ret = hfi_session_set_property(inst, ptype, &ltr_mode);
+		if (ret)
+			return ret;
+	}
 
 	switch (inst->hfi_codec) {
 	case HFI_VIDEO_CODEC_H264:
@@ -978,7 +1012,8 @@ static int venc_set_properties(struct venus_inst *inst)
 		return ret;
 
 	if (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_H264 ||
-	    inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC) {
+	    (inst->fmt_cap->pixfmt == V4L2_PIX_FMT_HEVC &&
+	     (IS_V4(inst->core) || IS_V6(inst->core)))) {
 		struct hfi_enable en = {};
 
 		ptype = HFI_PROPERTY_PARAM_VENC_H264_GENERATE_AUDNAL;
@@ -1127,17 +1162,13 @@ static int venc_queue_setup(struct vb2_queue *q,
 	if (ret)
 		goto put_power;
 
-	ret = venc_pm_put(inst, false);
-	if (ret)
-		return ret;
-
 	switch (q->type) {
 	case V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE:
 		*num_planes = inst->fmt_out->num_planes;
 
 		ret = venc_out_num_buffers(inst, &num);
 		if (ret)
-			break;
+			goto put_power;
 
 		num = max(num, min);
 		*num_buffers = max(*num_buffers, num);
@@ -1148,21 +1179,31 @@ static int venc_queue_setup(struct vb2_queue *q,
 						    inst->out_height);
 		inst->input_buf_size = sizes[0];
 		break;
-	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
+	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE: {
+		struct hfi_buffer_requirements bufreq;
+
 		*num_planes = inst->fmt_cap->num_planes;
-		*num_buffers = max(*num_buffers, min);
+		ret = venus_helper_get_bufreq(inst, HFI_BUFFER_OUTPUT, &bufreq);
+		if (ret)
+			goto put_power;
+
+		num = max(bufreq.count_actual, min);
+		*num_buffers = max(*num_buffers, num);
 		inst->num_output_bufs = *num_buffers;
 		sizes[0] = venus_helper_get_framesz(inst->fmt_cap->pixfmt,
 						    inst->width,
 						    inst->height);
+		sizes[0] = max(sizes[0], bufreq.size);
 		sizes[0] = max(sizes[0], inst->output_buf_size);
 		inst->output_buf_size = sizes[0];
 		break;
+	}
 	default:
 		ret = -EINVAL;
-		break;
+		goto put_power;
 	}
 
+	ret = venc_pm_put(inst, false);
 	return ret;
 put_power:
 	venc_pm_put(inst, false);
@@ -1180,15 +1221,16 @@ static int venc_buf_init(struct vb2_buffer *vb)
 
 static void venc_release_session(struct venus_inst *inst)
 {
-	int ret;
+	int ret, pm_ret;
 
-	venc_pm_get(inst);
+	pm_ret = venc_pm_get(inst);
 
 	mutex_lock(&inst->lock);
 
 	ret = hfi_session_deinit(inst);
 	if (ret || inst->session_error)
 		hfi_session_abort(inst);
+	inst->state = INST_UNINIT;
 
 	mutex_unlock(&inst->lock);
 
@@ -1196,7 +1238,8 @@ static void venc_release_session(struct venus_inst *inst)
 	INIT_LIST_HEAD(&inst->registeredbufs);
 	venus_pm_release_core(inst);
 
-	venc_pm_put(inst, false);
+	if (!pm_ret)
+		venc_pm_put(inst, false);
 }
 
 static void venc_buf_cleanup(struct vb2_buffer *vb)
@@ -1206,9 +1249,9 @@ static void venc_buf_cleanup(struct vb2_buffer *vb)
 	struct venus_buffer *buf = to_venus_buffer(vbuf);
 
 	mutex_lock(&inst->lock);
-	if (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
-		if (!list_empty(&inst->registeredbufs))
-			list_del_init(&buf->reg_list);
+	if (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
+	    buf->reg_list.next && !list_empty(&buf->reg_list))
+		list_del_init(&buf->reg_list);
 	mutex_unlock(&inst->lock);
 
 	inst->buf_count--;
@@ -1279,19 +1322,34 @@ static int venc_start_streaming(struct vb2_queue *q, unsigned int count)
 		goto error;
 
 	ret = venc_set_properties(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev_enc, "venc_set_properties failed: %d\n", ret);
 		goto error;
+	}
 
 	ret = venc_verify_conf(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev_enc, "venc_verify_conf failed: %d (in=%u out=%u)\n",
+			ret, inst->num_input_bufs, inst->num_output_bufs);
 		goto error;
+	}
 
 	ret = venus_helper_set_num_bufs(inst, inst->num_input_bufs,
 					inst->num_output_bufs, 0);
+	if (ret) {
+		dev_err(inst->core->dev_enc, "set_num_bufs failed: %d\n", ret);
+		goto error;
+	}
+
+	ret = venus_helper_vb2_start_streaming(inst);
 	if (ret)
 		goto error;
 
-	ret = venus_helper_vb2_start_streaming(inst);
+	ret = venus_helper_process_initial_cap_bufs(inst);
+	if (ret)
+		goto error;
+
+	ret = venus_helper_process_initial_out_bufs(inst);
 	if (ret)
 		goto error;
 
@@ -1402,8 +1460,12 @@ static const struct hfi_inst_ops venc_hfi_ops = {
 	.event_notify = venc_event_notify,
 };
 
+static void venc_m2m_device_run(void *priv)
+{
+}
+
 static const struct v4l2_m2m_ops venc_m2m_ops = {
-	.device_run = venus_helper_m2m_device_run,
+	.device_run = venc_m2m_device_run,
 	.job_abort = venus_helper_m2m_job_abort,
 };
 
@@ -1441,6 +1503,7 @@ static int m2m_queue_init(void *priv, struct vb2_queue *src_vq,
 	dst_vq->min_queued_buffers = 1;
 	dst_vq->dev = inst->core->dev;
 	dst_vq->lock = &inst->ctx_q_lock;
+	dst_vq->allow_cache_hints = 1;
 	return vb2_queue_init(dst_vq);
 }
 
@@ -1471,6 +1534,8 @@ static int venc_open(struct file *file)
 	INIT_LIST_HEAD(&inst->dpbbufs);
 	INIT_LIST_HEAD(&inst->registeredbufs);
 	INIT_LIST_HEAD(&inst->internalbufs);
+	INIT_LIST_HEAD(&inst->csdbufs);
+	INIT_LIST_HEAD(&inst->delayed_process);
 	INIT_LIST_HEAD(&inst->list);
 	mutex_init(&inst->lock);
 	mutex_init(&inst->ctx_q_lock);
@@ -1534,11 +1599,14 @@ err_free:
 static int venc_close(struct file *file)
 {
 	struct venus_inst *inst = to_inst(file);
+	int pm_ret;
 
-	venc_pm_get(inst);
+	pm_ret = venc_pm_get(inst);
+	cancel_work_sync(&inst->delayed_process_work);
 	venus_close_common(inst, file);
 	inst->enc_state = VENUS_ENC_STATE_DEINIT;
-	venc_pm_put(inst, false);
+	if (!pm_ret)
+		venc_pm_put(inst, false);
 
 	kfree(inst);
 	return 0;
@@ -1587,7 +1655,7 @@ static int venc_probe(struct platform_device *pdev)
 	vdev->v4l2_dev = &core->v4l2_dev;
 	vdev->device_caps = V4L2_CAP_VIDEO_M2M_MPLANE | V4L2_CAP_STREAMING;
 
-	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
+	ret = video_register_device(vdev, VFL_TYPE_VIDEO, 33);
 	if (ret)
 		goto err_vdev_release;
 

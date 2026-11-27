@@ -3,7 +3,9 @@
  * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
  * Copyright (C) 2017 Linaro Ltd.
  */
+#include <linux/dma-buf.h>
 #include <linux/idr.h>
+#include <linux/iosys-map.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -273,7 +275,8 @@ static int intbufs_set_buffer(struct venus_inst *inst, u32 type)
 
 		ret = hfi_session_set_buffers(inst, &bd);
 		if (ret) {
-			dev_err(dev, "set session buffers failed\n");
+			dev_err(dev, "set session buffers failed: type=%#x size=%zu da=%pad ret=%d err=%#x\n",
+				buf->type, buf->size, &buf->da, ret, inst->error);
 			goto dma_free;
 		}
 
@@ -296,13 +299,17 @@ static int intbufs_unset_buffers(struct venus_inst *inst)
 	int ret = 0;
 
 	list_for_each_entry_safe(buf, n, &inst->internalbufs, list) {
-		bd.buffer_size = buf->size;
-		bd.buffer_type = buf->type;
-		bd.num_buffers = 1;
-		bd.device_addr = buf->da;
-		bd.response_required = true;
+		if (!inst->session_error &&
+		    !test_bit(0, &inst->core->sys_error) &&
+		    inst->state == INST_RELEASE_RESOURCES) {
+			bd.buffer_size = buf->size;
+			bd.buffer_type = buf->type;
+			bd.num_buffers = 1;
+			bd.device_addr = buf->da;
+			bd.response_required = true;
 
-		ret = hfi_session_unset_buffers(inst, &bd);
+			ret = hfi_session_unset_buffers(inst, &bd);
+		}
 
 		list_del_init(&buf->list);
 		dma_free_attrs(inst->core->dev, buf->size, buf->va, buf->da,
@@ -495,6 +502,233 @@ void venus_helper_get_ts_metadata(struct venus_inst *inst, u64 timestamp_us,
 }
 EXPORT_SYMBOL_GPL(venus_helper_get_ts_metadata);
 
+#define VENUS_CSD_BUF_MAX	SZ_16K
+
+void venus_helper_free_csd(struct venus_inst *inst)
+{
+	struct intbuf *buf, *n;
+
+	if (inst->csdbufs.next) {
+		list_for_each_entry_safe(buf, n, &inst->csdbufs, list) {
+			list_del_init(&buf->list);
+			dma_free_attrs(inst->core->dev, buf->size, buf->va,
+				       buf->da, buf->attrs);
+			kfree(buf);
+		}
+	}
+	kfree(inst->csd_buf);
+	inst->csd_buf = NULL;
+	inst->csd_len = 0;
+}
+EXPORT_SYMBOL_GPL(venus_helper_free_csd);
+
+static bool venus_is_csd_only_bytes(u32 hfi_codec, const u8 *data, u32 len,
+				    bool have_csd)
+{
+	bool has_csd = false;
+	bool has_nal = false;
+	u32 i = 0;
+
+	while (i + 3 < len) {
+		u32 sc_len = 0;
+		u8 hdr;
+
+		if (data[i] == 0 && data[i + 1] == 0) {
+			if (data[i + 2] == 1)
+				sc_len = 3;
+			else if (i + 4 < len && data[i + 2] == 0 && data[i + 3] == 1)
+				sc_len = 4;
+		}
+		if (!sc_len) {
+			i++;
+			continue;
+		}
+
+		i += sc_len;
+		if (i >= len)
+			break;
+
+		has_nal = true;
+		hdr = data[i];
+		if (hfi_codec == HFI_VIDEO_CODEC_H264) {
+			u8 nal_type = hdr & 0x1f;
+
+			if (nal_type >= 1 && nal_type <= 5)
+				return false;
+			if (nal_type == 7 || nal_type == 8 ||
+			    nal_type == 13 || nal_type == 15)
+				has_csd = true;
+		} else if (hfi_codec == HFI_VIDEO_CODEC_HEVC) {
+			u8 nal_type = (hdr >> 1) & 0x3f;
+
+			if (nal_type <= 31)
+				return false;
+			if (nal_type >= 32 && nal_type <= 34)
+				has_csd = true;
+		} else if (hfi_codec == HFI_VIDEO_CODEC_MPEG4 ||
+			   hfi_codec == HFI_VIDEO_CODEC_DIVX) {
+			if (hdr == 0xb6)
+				return false;
+			if (hdr <= 0x2f || (hdr >= 0xb0 && hdr <= 0xb5))
+				has_csd = true;
+		} else if (hfi_codec == HFI_VIDEO_CODEC_MPEG2) {
+			if (hdr == 0x00)
+				return false;
+			if (hdr == 0xb3 || hdr == 0xb5 || hdr == 0xb8)
+				has_csd = true;
+		} else if (hfi_codec == HFI_VIDEO_CODEC_VC1) {
+			if (hdr == 0x0d || hdr == 0x0c || hdr == 0x0b)
+				return false;
+			if (hdr == 0x0f || hdr == 0x0e)
+				has_csd = true;
+		}
+		i++;
+	}
+
+	return has_csd || (have_csd && has_nal);
+}
+
+static int venus_copy_vb2_payload(struct vb2_buffer *vb, u32 offset, u32 len,
+				  void *dst)
+{
+	const u8 *vaddr;
+
+	if (offset + len > vb2_plane_size(vb, 0))
+		return -EINVAL;
+
+	vaddr = vb2_plane_vaddr(vb, 0);
+	if (vaddr) {
+		memcpy(dst, vaddr + offset, len);
+		return 0;
+	}
+
+	if (vb->memory == VB2_MEMORY_DMABUF && vb->planes[0].dbuf) {
+		struct dma_buf *dbuf = vb->planes[0].dbuf;
+		struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
+		int ret;
+
+		dma_buf_begin_cpu_access(dbuf, DMA_FROM_DEVICE);
+		ret = dma_buf_vmap_unlocked(dbuf, &map);
+		if (!ret && !iosys_map_is_null(&map) && !map.is_iomem) {
+			memcpy(dst, (const u8 *)map.vaddr + offset, len);
+			dma_buf_vunmap_unlocked(dbuf, &map);
+		} else {
+			ret = ret ? ret : -EIO;
+		}
+		dma_buf_end_cpu_access(dbuf, DMA_FROM_DEVICE);
+		return ret;
+	}
+
+	return -EINVAL;
+}
+
+static bool venus_try_cache_csd(struct venus_inst *inst, struct vb2_buffer *vb,
+				u32 offset, u32 filled_len)
+{
+	u8 *tmp;
+	bool is_csd;
+
+	if (!IS_V3(inst->core) || inst->session_type != VIDC_SESSION_TYPE_DEC)
+		return false;
+	if (inst->hfi_codec != HFI_VIDEO_CODEC_H264 &&
+	    inst->hfi_codec != HFI_VIDEO_CODEC_HEVC &&
+	    inst->hfi_codec != HFI_VIDEO_CODEC_MPEG4 &&
+	    inst->hfi_codec != HFI_VIDEO_CODEC_DIVX &&
+	    inst->hfi_codec != HFI_VIDEO_CODEC_MPEG2 &&
+	    inst->hfi_codec != HFI_VIDEO_CODEC_VC1)
+		return false;
+	if (!filled_len || filled_len > 4096)
+		return false;
+	if (inst->csd_len + filled_len > VENUS_CSD_BUF_MAX)
+		return false;
+
+	tmp = kmalloc(filled_len, GFP_KERNEL);
+	if (!tmp)
+		return false;
+
+	if (venus_copy_vb2_payload(vb, offset, filled_len, tmp)) {
+		kfree(tmp);
+		return false;
+	}
+
+	is_csd = venus_is_csd_only_bytes(inst->hfi_codec, tmp, filled_len,
+					 inst->csd_len > 0);
+	if (!is_csd) {
+		kfree(tmp);
+		return false;
+	}
+
+	if (!inst->csd_buf) {
+		inst->csd_buf = kmalloc(VENUS_CSD_BUF_MAX, GFP_KERNEL);
+		if (!inst->csd_buf) {
+			kfree(tmp);
+			return false;
+		}
+	}
+
+	memcpy(inst->csd_buf + inst->csd_len, tmp, filled_len);
+	inst->csd_len += filled_len;
+	kfree(tmp);
+	return true;
+}
+
+static int venus_bounce_input_buf(struct venus_inst *inst,
+				  struct vb2_buffer *vb,
+				  struct hfi_frame_data *fdata,
+				  bool prepend_csd)
+{
+	size_t prefix = prepend_csd ? inst->csd_len : 0;
+	size_t total = prefix + fdata->filled_len;
+	/*
+	 * Venus VSP/CCE programs a 3072-byte (0xc00) bitstream DMA prefetch
+	 * window; pad every bounced bitstream buffer with >= SZ_8K of zeroed
+	 * mapped pages and keep it alive in inst->csdbufs until session stop.
+	 */
+	size_t alloc_sz = ALIGN(total + SZ_8K, SZ_4K);
+	struct intbuf *cbuf;
+	void *va;
+	dma_addr_t da;
+	int ret;
+
+	cbuf = kzalloc(sizeof(*cbuf), GFP_KERNEL);
+	if (!cbuf)
+		return -ENOMEM;
+
+	va = dma_alloc_attrs(inst->core->dev, alloc_sz, &da, GFP_KERNEL,
+			     DMA_ATTR_WRITE_COMBINE);
+	if (!va) {
+		kfree(cbuf);
+		return -ENOMEM;
+	}
+
+	if (prefix)
+		memcpy(va, inst->csd_buf, prefix);
+	ret = venus_copy_vb2_payload(vb, fdata->offset, fdata->filled_len,
+				     (u8 *)va + prefix);
+	if (ret) {
+		dma_free_attrs(inst->core->dev, alloc_sz, va, da,
+			       DMA_ATTR_WRITE_COMBINE);
+		kfree(cbuf);
+		return ret;
+	}
+	memset((u8 *)va + total, 0, alloc_sz - total);
+	wmb();
+
+	cbuf->va = va;
+	cbuf->da = da;
+	cbuf->size = alloc_sz;
+	cbuf->attrs = DMA_ATTR_WRITE_COMBINE;
+	list_add_tail(&cbuf->list, &inst->csdbufs);
+
+	fdata->device_addr = da;
+	fdata->offset = 0;
+	fdata->filled_len = total;
+	fdata->alloc_len = alloc_sz;
+	if (prepend_csd)
+		inst->csd_len = 0;
+	return 0;
+}
+
 static int
 session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 {
@@ -505,6 +739,9 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 
 	memset(&fdata, 0, sizeof(fdata));
 	fdata.alloc_len = buf->size;
+	if (vb->memory == VB2_MEMORY_DMABUF && vb->planes[0].dbuf &&
+	    vb->planes[0].dbuf->size < fdata.alloc_len)
+		fdata.alloc_len = vb->planes[0].dbuf->size;
 	fdata.device_addr = buf->dma_addr;
 	fdata.timestamp = vb->timestamp;
 	do_div(fdata.timestamp, NSEC_PER_USEC);
@@ -512,12 +749,34 @@ session_process_buf(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 	fdata.clnt_data = vbuf->vb2_buf.index;
 
 	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
-		fdata.buffer_type = HFI_BUFFER_INPUT;
-		fdata.filled_len = vb2_get_plane_payload(vb, 0);
-		fdata.offset = vb->planes[0].data_offset;
+		unsigned long payload = vb2_get_plane_payload(vb, 0);
 
-		if (vbuf->flags & V4L2_BUF_FLAG_LAST || !fdata.filled_len)
+		fdata.buffer_type = HFI_BUFFER_INPUT;
+		fdata.offset = vb->planes[0].data_offset;
+		fdata.filled_len = payload > fdata.offset ?
+				   payload - fdata.offset : 0;
+
+		if (vbuf->flags & V4L2_BUF_FLAG_LAST || !fdata.filled_len) {
 			fdata.flags |= HFI_BUFFERFLAG_EOS;
+		} else if (venus_try_cache_csd(inst, vb, fdata.offset,
+					       fdata.filled_len)) {
+			v4l2_m2m_src_buf_remove_by_buf(inst->m2m_ctx, vbuf);
+			vbuf->sequence = inst->sequence_out++;
+			vbuf->field = V4L2_FIELD_NONE;
+			v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
+			return 0;
+		} else if (inst->csd_len > 0) {
+			venus_bounce_input_buf(inst, vb, &fdata, true);
+		} else if (IS_V3(inst->core) &&
+			   inst->session_type == VIDC_SESSION_TYPE_DEC &&
+			   fdata.offset + fdata.filled_len + SZ_8K > fdata.alloc_len) {
+			venus_bounce_input_buf(inst, vb, &fdata, false);
+		} else if (vb->memory == VB2_MEMORY_DMABUF && vb->planes[0].dbuf) {
+			dma_buf_end_cpu_access_partial(vb->planes[0].dbuf,
+						       DMA_TO_DEVICE,
+						       fdata.offset,
+						       fdata.filled_len);
+		}
 
 		if (inst->session_type == VIDC_SESSION_TYPE_DEC)
 			put_ts_metadata(inst, vbuf);
@@ -546,6 +805,15 @@ static bool is_dynamic_bufmode(struct venus_inst *inst)
 	 */
 	if (IS_V4(core) || IS_V6(core))
 		return true;
+
+	/*
+	 * On HFI 1xx/3xx (e.g. MSM8976 VIDEO.VE.4.2), venc never enables
+	 * HFI_PROPERTY_PARAM_BUFFER_ALLOC_MODE = HFI_BUFFER_MODE_DYNAMIC, so
+	 * encoder HFI_BUFFER_OUTPUT stays in static mode and must be registered
+	 * via session_register_bufs() prior to hfi_session_load_res().
+	 */
+	if (inst->session_type == VIDC_SESSION_TYPE_ENC)
+		return false;
 
 	caps = venus_caps_by_codec(core, inst->hfi_codec, inst->session_type);
 	if (!caps)
@@ -910,6 +1178,10 @@ hfi_id_profile_level(u32 hfi_codec, u32 v4l2_pf, u32 v4l2_lvl, struct hfi_profil
 		pl->profile = find_hfi_id(v4l2_pf, hevc_profiles, ARRAY_SIZE(hevc_profiles));
 		pl->level = find_hfi_id(v4l2_lvl, hevc_levels, ARRAY_SIZE(hevc_levels));
 		break;
+	case HFI_VIDEO_CODEC_H263:
+		pl->profile = HFI_H263_PROFILE_BASELINE;
+		pl->level = HFI_H263_LEVEL_70;
+		break;
 	default:
 		break;
 	}
@@ -934,9 +1206,11 @@ EXPORT_SYMBOL_GPL(venus_helper_get_profile_level);
 int venus_helper_set_profile_level(struct venus_inst *inst, u32 profile, u32 level)
 {
 	const u32 ptype = HFI_PROPERTY_PARAM_PROFILE_LEVEL_CURRENT;
-	struct hfi_profile_level pl;
+	struct hfi_profile_level pl = {};
 
 	hfi_id_profile_level(inst->hfi_codec, profile, level, &pl);
+	if (!pl.profile && !pl.level)
+		return 0;
 
 	return hfi_session_set_property(inst, ptype, &pl);
 }
@@ -1376,17 +1650,25 @@ unlock:
 	mutex_unlock(&inst->lock);
 }
 
-void venus_helper_release_buf_ref(struct venus_inst *inst, unsigned int idx)
+void venus_helper_release_buf_ref_addr(struct venus_inst *inst, u32 addr,
+				       unsigned int idx)
 {
 	struct venus_buffer *buf;
 
 	list_for_each_entry(buf, &inst->registeredbufs, reg_list) {
-		if (buf->vb.vb2_buf.index == idx) {
+		if ((addr && (u32)buf->dma_addr == addr) ||
+		    (!addr && buf->vb.vb2_buf.index == idx)) {
 			buf->flags &= ~HFI_BUFFERFLAG_READONLY;
 			schedule_work(&inst->delayed_process_work);
 			break;
 		}
 	}
+}
+EXPORT_SYMBOL_GPL(venus_helper_release_buf_ref_addr);
+
+void venus_helper_release_buf_ref(struct venus_inst *inst, unsigned int idx)
+{
+	venus_helper_release_buf_ref_addr(inst, 0, idx);
 }
 EXPORT_SYMBOL_GPL(venus_helper_release_buf_ref);
 
@@ -1403,7 +1685,8 @@ static int is_buf_refed(struct venus_inst *inst, struct vb2_v4l2_buffer *vbuf)
 	struct venus_buffer *buf = to_venus_buffer(vbuf);
 
 	if (buf->flags & HFI_BUFFERFLAG_READONLY) {
-		list_add_tail(&buf->ref_list, &inst->delayed_process);
+		if (list_empty(&buf->ref_list))
+			list_add_tail(&buf->ref_list, &inst->delayed_process);
 		schedule_work(&inst->delayed_process_work);
 		return 1;
 	}
@@ -1449,8 +1732,13 @@ int venus_helper_vb2_buf_init(struct vb2_buffer *vb)
 
 	buf->size = vb2_plane_size(vb, 0);
 	buf->dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
+	if (!buf->ref_list.next)
+		INIT_LIST_HEAD(&buf->ref_list);
+	if (!buf->reg_list.next)
+		INIT_LIST_HEAD(&buf->reg_list);
 
-	if (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
+	if (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
+	    list_empty(&buf->reg_list))
 		list_add_tail(&buf->reg_list, &inst->registeredbufs);
 
 	return 0;
@@ -1462,6 +1750,10 @@ int venus_helper_vb2_buf_prepare(struct vb2_buffer *vb)
 	struct venus_inst *inst = vb2_get_drv_priv(vb->vb2_queue);
 	unsigned int out_buf_size = venus_helper_get_opb_size(inst);
 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
+	struct venus_buffer *buf = to_venus_buffer(vbuf);
+
+	buf->size = vb2_plane_size(vb, 0);
+	buf->dma_addr = vb2_dma_contig_plane_dma_addr(vb, 0);
 
 	if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type)) {
 		if (vbuf->field == V4L2_FIELD_ANY)
@@ -1489,8 +1781,12 @@ static void cache_payload(struct venus_inst *inst, struct vb2_buffer *vb)
 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
 	unsigned int idx = vbuf->vb2_buf.index;
 
-	if (vbuf->vb2_buf.type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
-		inst->payloads[idx] = vb2_get_plane_payload(vb, 0);
+	if (vbuf->vb2_buf.type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+		unsigned long payload = vb2_get_plane_payload(vb, 0);
+
+		inst->payloads[idx] = payload > vb->planes[0].data_offset ?
+				      payload - vb->planes[0].data_offset : 0;
+	}
 }
 
 void venus_helper_vb2_buf_queue(struct vb2_buffer *vb)
@@ -1502,10 +1798,14 @@ void venus_helper_vb2_buf_queue(struct vb2_buffer *vb)
 
 	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
 
-	/* Skip processing queued capture buffers after LAST flag */
+	/*
+	 * Skip sending capture buffers to firmware during DRC or before
+	 * vdec_start_capture() has configured the real output resolution
+	 * (e.g. V4L2Decoder's initial 64x64 EOS buffer queued during INIT).
+	 */
 	if (inst->session_type == VIDC_SESSION_TYPE_DEC &&
 	    V4L2_TYPE_IS_CAPTURE(vb->vb2_queue->type) &&
-	    inst->codec_state == VENUS_DEC_STATE_DRC)
+	    (inst->codec_state == VENUS_DEC_STATE_DRC || !inst->streamon_cap))
 		return;
 
 	cache_payload(inst, vb);
@@ -1534,9 +1834,21 @@ void venus_helper_buffers_done(struct venus_inst *inst, unsigned int type,
 	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
 		while ((buf = v4l2_m2m_src_buf_remove(inst->m2m_ctx)))
 			v4l2_m2m_buf_done(buf, state);
+		memset(inst->tss, 0, sizeof(inst->tss));
 	} else if (type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
-		while ((buf = v4l2_m2m_dst_buf_remove(inst->m2m_ctx)))
+		struct venus_buffer *vbuf, *n;
+
+		if (inst->delayed_process.next) {
+			list_for_each_entry_safe(vbuf, n, &inst->delayed_process, ref_list) {
+				vbuf->flags &= ~HFI_BUFFERFLAG_READONLY;
+				list_del_init(&vbuf->ref_list);
+			}
+		}
+		while ((buf = v4l2_m2m_dst_buf_remove(inst->m2m_ctx))) {
+			vbuf = to_venus_buffer(buf);
+			vbuf->flags &= ~HFI_BUFFERFLAG_READONLY;
 			v4l2_m2m_buf_done(buf, state);
+		}
 	}
 }
 EXPORT_SYMBOL_GPL(venus_helper_buffers_done);
@@ -1636,25 +1948,34 @@ EXPORT_SYMBOL_GPL(venus_helper_process_initial_out_bufs);
 
 int venus_helper_vb2_start_streaming(struct venus_inst *inst)
 {
+	struct device *dev = inst->core->dev;
 	int ret;
 
 	ret = venus_helper_intbufs_alloc(inst);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "intbufs_alloc failed: %d (err=%#x)\n", ret, inst->error);
 		return ret;
+	}
 
 	ret = session_register_bufs(inst);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "session_register_bufs failed: %d (err=%#x)\n", ret, inst->error);
 		goto err_bufs_free;
+	}
 
 	venus_pm_load_scale(inst);
 
 	ret = hfi_session_load_res(inst);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "hfi_session_load_res failed: %d (err=%#x)\n", ret, inst->error);
 		goto err_unreg_bufs;
+	}
 
 	ret = hfi_session_start(inst);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "hfi_session_start failed: %d (err=%#x)\n", ret, inst->error);
 		goto err_unload_res;
+	}
 
 	return 0;
 
@@ -1734,11 +2055,8 @@ EXPORT_SYMBOL_GPL(venus_helper_session_init);
 
 void venus_helper_init_instance(struct venus_inst *inst)
 {
-	if (inst->session_type == VIDC_SESSION_TYPE_DEC) {
-		INIT_LIST_HEAD(&inst->delayed_process);
-		INIT_WORK(&inst->delayed_process_work,
-			  delayed_process_buf_func);
-	}
+	INIT_LIST_HEAD(&inst->delayed_process);
+	INIT_WORK(&inst->delayed_process_work, delayed_process_buf_func);
 }
 EXPORT_SYMBOL_GPL(venus_helper_init_instance);
 
@@ -1847,8 +2165,10 @@ int venus_helper_set_stride(struct venus_inst *inst,
 			    unsigned int width, unsigned int height)
 {
 	const u32 ptype = HFI_PROPERTY_PARAM_UNCOMPRESSED_PLANE_ACTUAL_INFO;
-
 	struct hfi_uncompressed_plane_actual_info plane_actual_info;
+
+	if (!IS_V4(inst->core) && !IS_V6(inst->core))
+		return 0;
 
 	plane_actual_info.buffer_type = HFI_BUFFER_INPUT;
 	plane_actual_info.num_planes = 2;

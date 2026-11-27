@@ -205,6 +205,11 @@ vdec_try_fmt_common(struct venus_inst *inst, struct v4l2_format *f)
 			return NULL;
 	}
 
+	if (pixmp->width == U32_MAX)
+		pixmp->width = frame_width_min(inst);
+	if (pixmp->height == U32_MAX)
+		pixmp->height = frame_height_min(inst);
+
 	pixmp->width = clamp(pixmp->width, frame_width_min(inst),
 			     frame_width_max(inst));
 	pixmp->height = clamp(pixmp->height, frame_height_min(inst),
@@ -375,10 +380,12 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
 
 	inst->width = format.fmt.pix_mp.width;
 	inst->height = format.fmt.pix_mp.height;
-	inst->crop.top = 0;
-	inst->crop.left = 0;
-	inst->crop.width = inst->width;
-	inst->crop.height = inst->height;
+	if (!(f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE && inst->reconfig)) {
+		inst->crop.top = 0;
+		inst->crop.left = 0;
+		inst->crop.width = inst->width;
+		inst->crop.height = inst->height;
+	}
 
 	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
 		inst->fmt_out = fmt;
@@ -573,10 +580,15 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
 		 * avoids misapplying this quirk and breaking VP9 decode on SC7280.
 		 */
 
-		if (IS_IRIS2(inst->core) && is_fw_rev_or_older(inst->core, 1, 0, 87))
+		if (IS_IRIS2(inst->core) && is_fw_rev_or_older(inst->core, 1, 0, 87)) {
 			fdata.device_addr = 0;
-		else
+		} else if (inst->core->eos_buf_da) {
+			fdata.device_addr = inst->core->eos_buf_da;
+			fdata.alloc_len = SZ_4K;
+			fdata.clnt_data = 0xffffffff;
+		} else {
 			fdata.device_addr = 0xdeadb000;
+		}
 
 		ret = hfi_session_process_buf(inst, &fdata);
 
@@ -768,7 +780,7 @@ static int vdec_output_conf(struct venus_inst *inst)
 	}
 
 	/* Force searching UBWC formats for bigger then HD resolutions */
-	if (width > 1920 && height > ALIGN(1080, 32))
+	if (width > 1920 || height > ALIGN(1080, 32))
 		ubwc = true;
 
 	/* For Venus v4/v6 UBWC format is mandatory */
@@ -1018,13 +1030,15 @@ static int vdec_verify_conf(struct venus_inst *inst)
 	if (!inst->num_input_bufs || !inst->num_output_bufs)
 		return -EINVAL;
 
-	ret = venus_helper_get_bufreq(inst, HFI_BUFFER_OUTPUT, &bufreq);
-	if (ret)
-		return ret;
+	if (inst->streamon_cap) {
+		ret = venus_helper_get_bufreq(inst, HFI_BUFFER_OUTPUT, &bufreq);
+		if (ret)
+			return ret;
 
-	if (inst->num_output_bufs < bufreq.count_actual ||
-	    inst->num_output_bufs < hfi_bufreq_get_count_min(&bufreq, ver))
-		return -EINVAL;
+		if (inst->num_output_bufs < bufreq.count_actual ||
+		    inst->num_output_bufs < hfi_bufreq_get_count_min(&bufreq, ver))
+			return -EINVAL;
+	}
 
 	ret = venus_helper_get_bufreq(inst, HFI_BUFFER_INPUT, &bufreq);
 	if (ret)
@@ -1146,33 +1160,50 @@ static int vdec_start_output(struct venus_inst *inst)
 	inst->next_buf_last = false;
 
 	ret = vdec_set_properties(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev, "vdec_set_properties failed: %d (hfi_err=%#x)\n",
+			ret, inst->error);
 		return ret;
+	}
 
 	ret = vdec_set_work_route(inst);
 	if (ret)
 		return ret;
 
 	ret = vdec_output_conf(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev, "vdec_output_conf failed: %d (hfi_err=%#x)\n",
+			ret, inst->error);
 		return ret;
+	}
 
 	ret = vdec_verify_conf(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev, "vdec_verify_conf failed: %d (in=%u out=%u)\n",
+			ret, inst->num_input_bufs, inst->num_output_bufs);
 		return ret;
+	}
 
 	ret = venus_helper_set_num_bufs(inst, inst->num_input_bufs,
 					VB2_MAX_FRAME, VB2_MAX_FRAME);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev, "set_num_bufs failed: %d (hfi_err=%#x)\n",
+			ret, inst->error);
 		return ret;
+	}
 
 	ret = venus_helper_vb2_start_streaming(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev, "vb2_start_streaming failed: %d (hfi_err=%#x)\n",
+			ret, inst->error);
 		return ret;
+	}
 
 	ret = venus_helper_process_initial_out_bufs(inst);
-	if (ret)
+	if (ret) {
+		dev_err(inst->core->dev, "process_initial_out_bufs failed: %d\n", ret);
 		return ret;
+	}
 
 	inst->codec_state = VENUS_DEC_STATE_INIT;
 
@@ -1248,6 +1279,12 @@ static int vdec_stop_capture(struct venus_inst *inst)
 		inst->codec_state = VENUS_DEC_STATE_CAPTURE_SETUP;
 		venus_helper_free_dpb_bufs(inst);
 		break;
+	case VENUS_DEC_STATE_INIT:
+	case VENUS_DEC_STATE_CAPTURE_SETUP:
+		if (inst->streamon_cap)
+			ret = hfi_session_flush(inst, HFI_FLUSH_OUTPUT, true);
+		vdec_cancel_dst_buffers(inst);
+		break;
 	default:
 		break;
 	}
@@ -1269,11 +1306,17 @@ static int vdec_stop_output(struct venus_inst *inst)
 		break;
 	case VENUS_DEC_STATE_INIT:
 	case VENUS_DEC_STATE_CAPTURE_SETUP:
-		ret = hfi_session_flush(inst, HFI_FLUSH_ALL, true);
+		if (inst->streamon_cap)
+			ret = hfi_session_flush(inst, HFI_FLUSH_ALL, true);
+		else if (inst->sequence_out > 0 ||
+			 v4l2_m2m_num_src_bufs_ready(inst->m2m_ctx) > 0)
+			ret = hfi_session_flush(inst, HFI_FLUSH_INPUT, true);
 		break;
 	default:
 		break;
 	}
+
+	venus_helper_free_csd(inst);
 
 	return ret;
 }
@@ -1318,22 +1361,31 @@ static void vdec_session_release(struct venus_inst *inst)
 	mutex_lock(&inst->lock);
 	inst->codec_state = VENUS_DEC_STATE_DEINIT;
 
-	ret = hfi_session_stop(inst);
-	abort = (ret && ret != -EINVAL) ? 1 : 0;
-	ret = hfi_session_unload_res(inst);
-	abort = (ret && ret != -EINVAL) ? 1 : 0;
-	ret = venus_helper_unregister_bufs(inst);
-	abort = (ret && ret != -EINVAL) ? 1 : 0;
-	ret = venus_helper_intbufs_free(inst);
-	abort = (ret && ret != -EINVAL) ? 1 : 0;
-	ret = hfi_session_deinit(inst);
-	abort = (ret && ret != -EINVAL) ? 1 : 0;
-
-	if (inst->session_error || test_bit(0, &core->sys_error))
-		abort = 1;
-
+	abort = inst->session_error || test_bit(0, &core->sys_error);
+	if (!abort) {
+		ret = hfi_session_stop(inst);
+		abort |= (ret && ret != -EINVAL) ? 1 : 0;
+	}
+	if (!abort) {
+		ret = hfi_session_unload_res(inst);
+		abort |= (ret && ret != -EINVAL) ? 1 : 0;
+	}
+	if (!abort) {
+		ret = venus_helper_unregister_bufs(inst);
+		abort |= (ret && ret != -EINVAL) ? 1 : 0;
+	}
 	if (abort)
 		hfi_session_abort(inst);
+
+	ret = venus_helper_intbufs_free(inst);
+	abort |= (ret && ret != -EINVAL) ? 1 : 0;
+	if (!abort) {
+		ret = hfi_session_deinit(inst);
+		if (ret && ret != -EINVAL)
+			hfi_session_abort(inst);
+	} else {
+		inst->state = INST_UNINIT;
+	}
 
 	venus_helper_free_dpb_bufs(inst);
 	venus_pm_load_scale(inst);
@@ -1360,9 +1412,12 @@ static void vdec_buf_cleanup(struct vb2_buffer *vb)
 	struct venus_buffer *buf = to_venus_buffer(vbuf);
 
 	mutex_lock(&inst->lock);
-	if (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
-		if (!list_empty(&inst->registeredbufs))
+	if (vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
+		if (buf->reg_list.next && !list_empty(&buf->reg_list))
 			list_del_init(&buf->reg_list);
+		if (buf->ref_list.next && !list_empty(&buf->ref_list))
+			list_del_init(&buf->ref_list);
+	}
 	mutex_unlock(&inst->lock);
 
 	inst->buf_count--;
@@ -1434,10 +1489,11 @@ static void vdec_buf_done(struct venus_inst *inst, unsigned int buf_type,
 	vb = &vbuf->vb2_buf;
 
 	if (type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
-		vb2_set_plane_payload(vb, 0, bytesused);
+		vb2_set_plane_payload(vb, 0, bytesused ? bytesused + data_offset : 0);
 		vb->planes[0].data_offset = data_offset;
 		vb->timestamp = timestamp_us * NSEC_PER_USEC;
 		vbuf->sequence = inst->sequence_cap++;
+		venus_helper_get_ts_metadata(inst, timestamp_us, vbuf);
 
 		if (vbuf->flags & V4L2_BUF_FLAG_LAST) {
 			const struct v4l2_event ev = { .type = V4L2_EVENT_EOS };
@@ -1455,8 +1511,6 @@ static void vdec_buf_done(struct venus_inst *inst, unsigned int buf_type,
 	} else {
 		vbuf->sequence = inst->sequence_out++;
 	}
-
-	venus_helper_get_ts_metadata(inst, timestamp_us, vbuf);
 
 	if (hfi_flags & HFI_BUFFERFLAG_READONLY)
 		venus_helper_acquire_buf_ref(vbuf);
@@ -1590,7 +1644,9 @@ static void vdec_event_notify(struct venus_inst *inst, u32 event,
 			vdec_event_change(inst, data, false);
 			break;
 		case HFI_EVENT_RELEASE_BUFFER_REFERENCE:
-			venus_helper_release_buf_ref(inst, data->tag);
+			venus_helper_release_buf_ref_addr(inst,
+							  data->packet_buffer,
+							  data->tag);
 			break;
 		default:
 			break;
@@ -1689,6 +1745,7 @@ static int vdec_open(struct file *file)
 	INIT_LIST_HEAD(&inst->dpbbufs);
 	INIT_LIST_HEAD(&inst->registeredbufs);
 	INIT_LIST_HEAD(&inst->internalbufs);
+	INIT_LIST_HEAD(&inst->csdbufs);
 	INIT_LIST_HEAD(&inst->list);
 	mutex_init(&inst->lock);
 	mutex_init(&inst->ctx_q_lock);
@@ -1761,6 +1818,7 @@ static int vdec_close(struct file *file)
 	vdec_pm_get(inst);
 	cancel_work_sync(&inst->delayed_process_work);
 	venus_close_common(inst, file);
+	venus_helper_free_csd(inst);
 	ida_destroy(&inst->dpb_ids);
 	vdec_pm_put(inst, false);
 
@@ -1811,7 +1869,7 @@ static int vdec_probe(struct platform_device *pdev)
 	vdev->v4l2_dev = &core->v4l2_dev;
 	vdev->device_caps = V4L2_CAP_VIDEO_M2M_MPLANE | V4L2_CAP_STREAMING;
 
-	ret = video_register_device(vdev, VFL_TYPE_VIDEO, -1);
+	ret = video_register_device(vdev, VFL_TYPE_VIDEO, 32);
 	if (ret)
 		goto err_vdev_release;
 
