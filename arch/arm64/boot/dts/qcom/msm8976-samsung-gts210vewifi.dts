@@ -874,6 +874,7 @@
 };
 
 &venus {
+	firmware-name = "venus-v1.mdt";
 	status = "okay";
 };
 
