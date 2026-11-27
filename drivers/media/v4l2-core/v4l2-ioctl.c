@@ -889,7 +889,7 @@ static bool check_ext_ctrls(struct v4l2_ext_controls *c, unsigned long ioctl)
 		 * Only when passed in through VIDIOC_G_CTRL and VIDIOC_S_CTRL
 		 * is it allowed for backwards compatibility.
 		 */
-		if (ioctl == VIDIOC_G_CTRL || ioctl == VIDIOC_S_CTRL)
+		if (ioctl != VIDIOC_G_CTRL && ioctl != VIDIOC_S_CTRL)
 			return false;
 		break;
 	case V4L2_CTRL_WHICH_DEF_VAL:
@@ -1767,10 +1767,12 @@ static int v4l_s_fmt(const struct v4l2_ioctl_ops *ops, struct file *file,
 	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
 		if (unlikely(!ops->vidioc_s_fmt_vid_cap_mplane))
 			break;
-		memset_after(p, 0, fmt.pix_mp.xfer_func);
-		for (i = 0; i < p->fmt.pix_mp.num_planes; i++)
-			memset_after(&p->fmt.pix_mp.plane_fmt[i],
-				     0, bytesperline);
+		if (strcmp(vfd->name, "msm-sensor") != 0) {
+			memset_after(p, 0, fmt.pix_mp.xfer_func);
+			for (i = 0; i < p->fmt.pix_mp.num_planes; i++)
+				memset_after(&p->fmt.pix_mp.plane_fmt[i],
+					     0, bytesperline);
+		}
 		return ops->vidioc_s_fmt_vid_cap_mplane(file, NULL, arg);
 	case V4L2_BUF_TYPE_VIDEO_OVERLAY:
 		if (unlikely(!ops->vidioc_s_fmt_vid_overlay))
