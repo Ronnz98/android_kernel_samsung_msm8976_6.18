@@ -1476,6 +1476,37 @@ static void rt5659_jack_detect_intel_hd_header(struct work_struct *work)
 	}
 }
 
+static const char * const rt5659_asrc_clk_src[] = {
+	"clk_sysy_div_out", "clk_i2s1_track", "clk_i2s2_track",
+	"clk_i2s3_track", "clk_sys2", "clk_sys3",
+};
+
+static const unsigned int rt5659_asrc_clk_map_values[] = {
+	0, 1, 2, 3, 5, 6,
+};
+
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_da_sto_asrc_enum,
+	RT5659_ASRC_2, RT5659_DA_STO_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_da_monol_asrc_enum,
+	RT5659_ASRC_2, RT5659_DA_MONO_L_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_da_monor_asrc_enum,
+	RT5659_ASRC_2, RT5659_DA_MONO_R_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_ad_sto1_asrc_enum,
+	RT5659_ASRC_2, RT5659_AD_STO1_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_ad_sto2_asrc_enum,
+	RT5659_ASRC_3, RT5659_AD_STO2_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_ad_monol_asrc_enum,
+	RT5659_ASRC_3, RT5659_AD_MONO_L_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+static SOC_VALUE_ENUM_SINGLE_DECL(rt5659_ad_monor_asrc_enum,
+	RT5659_ASRC_3, RT5659_AD_MONO_R_T_SFT, 0x7,
+	rt5659_asrc_clk_src, rt5659_asrc_clk_map_values);
+
 static const struct snd_kcontrol_new rt5659_snd_controls[] = {
 	/* Speaker Output Volume */
 	SOC_DOUBLE_TLV("Speaker Playback Volume", RT5659_SPO_VOL,
@@ -1550,6 +1581,14 @@ static const struct snd_kcontrol_new rt5659_snd_controls[] = {
 	SOC_SINGLE("DAC IF1 DAC1 R Data Switch", RT5659_TDM_CTRL_4, 8, 7, 0),
 	SOC_SINGLE("DAC IF1 DAC2 L Data Switch", RT5659_TDM_CTRL_4, 4, 7, 0),
 	SOC_SINGLE("DAC IF1 DAC2 R Data Switch", RT5659_TDM_CTRL_4, 0, 7, 0),
+
+	SOC_ENUM("DA STO Clk Sel", rt5659_da_sto_asrc_enum),
+	SOC_ENUM("DA MONOL Clk Sel", rt5659_da_monol_asrc_enum),
+	SOC_ENUM("DA MONOR Clk Sel", rt5659_da_monor_asrc_enum),
+	SOC_ENUM("AD STO1 Clk Sel", rt5659_ad_sto1_asrc_enum),
+	SOC_ENUM("AD STO2 Clk Sel", rt5659_ad_sto2_asrc_enum),
+	SOC_ENUM("AD MONOL Clk Sel", rt5659_ad_monol_asrc_enum),
+	SOC_ENUM("AD MONOR Clk Sel", rt5659_ad_monor_asrc_enum),
 };
 
 /**
@@ -2348,10 +2387,12 @@ static int rt5659_spk_event(struct snd_soc_dapm_widget *w,
 
 	switch (event) {
 	case SND_SOC_DAPM_PRE_PMU:
+		snd_soc_component_update_bits(component, RT5659_DIG_MISC,
+			0x8000, 0x8000);
 		snd_soc_component_update_bits(component, RT5659_CLASSD_CTRL_1,
 			RT5659_POW_CLSD_DB_MASK, RT5659_POW_CLSD_DB_EN);
 		snd_soc_component_update_bits(component, RT5659_CLASSD_2,
-			RT5659_M_RI_DIG, RT5659_M_RI_DIG);
+			0x0400, 0x0400);
 		snd_soc_component_write(component, RT5659_CLASSD_1, 0x0803);
 		snd_soc_component_write(component, RT5659_SPK_DC_CAILB_CTRL_3, 0x0000);
 		break;
@@ -2359,10 +2400,12 @@ static int rt5659_spk_event(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMD:
 		snd_soc_component_write(component, RT5659_CLASSD_1, 0x0011);
 		snd_soc_component_update_bits(component, RT5659_CLASSD_2,
-			RT5659_M_RI_DIG, 0x0);
+			0x0400, 0x0000);
 		snd_soc_component_write(component, RT5659_SPK_DC_CAILB_CTRL_3, 0x0003);
 		snd_soc_component_update_bits(component, RT5659_CLASSD_CTRL_1,
 			RT5659_POW_CLSD_DB_MASK, RT5659_POW_CLSD_DB_DIS);
+		snd_soc_component_update_bits(component, RT5659_DIG_MISC,
+			0x8000, 0x0000);
 		break;
 
 	default:
@@ -2866,6 +2909,11 @@ static const struct snd_soc_dapm_route rt5659_dapm_routes[] = {
 	{ "DMIC1", NULL, "DMIC R1" },
 	{ "DMIC2", NULL, "DMIC L2" },
 	{ "DMIC2", NULL, "DMIC R2" },
+
+	{ "IN1P", NULL, "LDO2" },
+	{ "IN2P", NULL, "LDO2" },
+	{ "IN3P", NULL, "LDO2" },
+	{ "IN4P", NULL, "LDO2" },
 
 	{ "BST1", NULL, "IN1P" },
 	{ "BST1", NULL, "IN1N" },
@@ -4163,6 +4211,26 @@ static int rt5659_i2c_probe(struct i2c_client *i2c)
 		return PTR_ERR(rt5659->mclk);
 
 	rt5659_calibrate(rt5659);
+
+	/* Stock Samsung RT5659 Class-D, DAC chop, ASRC, and noise gate init */
+	regmap_write(rt5659->regmap, RT5659_BIAS_CUR_CTRL_8, 0xa502);
+	regmap_write(rt5659->regmap, RT5659_CHOP_DAC, 0x3030);
+	regmap_write(rt5659->regmap, RT5659_PRE_DIV_1, 0xef00);
+	regmap_write(rt5659->regmap, RT5659_PRE_DIV_2, 0xeffc);
+	regmap_write(rt5659->regmap, RT5659_MONO_GAIN, 0x0003);
+	regmap_write(rt5659->regmap, RT5659_CLASSD_0, 0x2021);
+	regmap_write(rt5659->regmap, RT5659_MONOMIX_IN_GAIN, 0x021f);
+	regmap_write(rt5659->regmap, RT5659_MONO_NG2_CTRL_2, 0x003a);
+	regmap_write(rt5659->regmap, RT5659_ASRC_8, 0x0120);
+	regmap_write(rt5659->regmap, RT5659_STO_NG2_CTRL_2, 0x0041);
+	regmap_write(rt5659->regmap, RT5659_STO_NG2_CTRL_3, 0x040c);
+
+	/* Stock Samsung RT5659 jack detect & MICBIAS1 routing init */
+	regmap_write(rt5659->regmap, RT5659_RC_CLK_CTRL, 0x0100);
+	regmap_write(rt5659->regmap, RT5659_JD_CTRL_2, 0x0600);
+	regmap_write(rt5659->regmap, RT5659_IRQ_CTRL_1, 0x0008);
+	regmap_write(rt5659->regmap, RT5659_GPIO_CTRL_1, 0x8000);
+	regmap_write(rt5659->regmap, RT5659_EJD_CTRL_1, 0x70c0);
 
 	/* line in diff mode*/
 	if (rt5659->pdata.in1_diff)
