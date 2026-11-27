@@ -8,20 +8,53 @@
 #include <dt-bindings/input/linux-event-codes.h>
 
 / {
-	sound: sound {
+	earjack: earjack {
+		compatible = "samsung,sec-jack";
+
+		detect-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
+		key-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+		mux-gpios = <&tlmm 143 GPIO_ACTIVE_HIGH>;
+
+		io-channels = <&pm8950_vadc VADC_P_MUX2_1_1>;
+		io-channel-names = "mic_adc";
+
+		samsung,det-dbtime-ms = <100>;
+		samsung,key-dbtime-ms = <30>;
+
+		/* <adc_high_mv delay_ms jack_type(1=4pole, 2=3pole)> */
+		samsung,det-zones = <888  10 2>,
+				    <1900 10 1>,
+				    <9999 10 1>;
+
+		/* <keycode adc_low_mv adc_high_mv> from stock r04 DTS */
+		samsung,but-zones = <KEY_MEDIA        0   193>,
+				    <KEY_VOICECOMMAND 194 250>,
+				    <KEY_VOLUMEUP     251 377>,
+				    <KEY_VOLUMEDOWN   378 700>;
+
+		pinctrl-0 = <&earjack_det_default &earjack_key_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&soc {
+	sound: sound@c051000 {
 		compatible = "qcom,msm8916-qdsp6-sndcard";
-		model = "gts210vewifi-rt5659";
+		reg = <0x0c051000 0x4>, <0x0c051004 0x4>;
+		reg-names = "mic-iomux", "spkr-iomux";
+		model = "gts210vewifi-wcd9330-snd-card";
 
 		pinctrl-0 = <&quat_mi2s_default &quin_mi2s_default>;
 		pinctrl-1 = <&quat_mi2s_sleep &quin_mi2s_sleep>;
 		pinctrl-names = "default", "sleep";
 
 		audio-routing =
-			"Headphone Jack", "HPOL",
-			"Headphone Jack", "HPOR",
-			"Speaker", "SPOL",
-			"Speaker", "SPOR",
-			"Earpiece", "MONOOUT",
+			"HP", "HPOL",
+			"HP", "HPOR",
+			"RCV", "MONOOUT",
+			"SPK", "SPOL",
+			"SPK", "SPOR",
+			"IN1P", "MICBIAS1",
 			"IN1P", "Headset Mic",
 			"IN1N", "Headset Mic",
 			"IN2P", "MICBIAS3",
@@ -35,6 +68,7 @@
 
 		frontend0-dai-link {
 			link-name = "MultiMedia1";
+			qcom,pcm-id = <0>;
 
 			cpu {
 				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
@@ -43,6 +77,7 @@
 
 		frontend1-dai-link {
 			link-name = "MultiMedia2";
+			qcom,pcm-id = <1>;
 
 			cpu {
 				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
@@ -51,6 +86,7 @@
 
 		frontend2-dai-link {
 			link-name = "MultiMedia3";
+			qcom,pcm-id = <4>;
 
 			cpu {
 				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
@@ -59,9 +95,19 @@
 
 		frontend3-dai-link {
 			link-name = "MultiMedia4";
+			qcom,pcm-id = <9>;
 
 			cpu {
 				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA4>;
+			};
+		};
+
+		frontend4-dai-link {
+			link-name = "MultiMedia5";
+			qcom,pcm-id = <15>;
+
+			cpu {
+				sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA5>;
 			};
 		};
 
@@ -97,37 +143,39 @@
 			};
 		};
 	};
-
-	earjack: earjack {
-		compatible = "samsung,sec-jack";
-
-		detect-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
-		key-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
-
-		io-channels = <&pm8950_vadc VADC_P_MUX2_1_1>;
-		io-channel-names = "mic_adc";
-
-		samsung,det-dbtime-ms = <100>;
-		samsung,key-dbtime-ms = <30>;
-
-		/* <adc_high_mv delay_ms jack_type(1=4pole, 2=3pole)> */
-		samsung,det-zones = <888  10 2>,
-				    <1900 10 1>,
-				    <9999 10 1>;
-
-		/* <keycode adc_low_mv adc_high_mv> from stock r04 DTS */
-		samsung,but-zones = <KEY_MEDIA        0   193>,
-				    <KEY_VOICECOMMAND 194 250>,
-				    <KEY_VOLUMEUP     251 377>,
-				    <KEY_VOLUMEDOWN   378 700>;
-
-		pinctrl-0 = <&earjack_det_default &earjack_key_default>;
-		pinctrl-names = "default";
-	};
 };
 
 &lpass {
 	status = "okay";
+};
+
+&q6afedai {
+	dai@22 {
+		reg = <QUATERNARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+
+	dai@23 {
+		reg = <QUATERNARY_MI2S_TX>;
+		qcom,sd-lines = <0>;
+	};
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		direction = <Q6ASM_DAI_TX_RX>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		direction = <Q6ASM_DAI_TX_RX>;
+	};
+
+	dai@4 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA5>;
+		direction = <Q6ASM_DAI_TX_RX>;
+	};
 };
 
 &rt5659 {
