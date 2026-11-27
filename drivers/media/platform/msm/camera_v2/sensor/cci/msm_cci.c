@@ -1091,6 +1091,8 @@ static int32_t msm_cci_pinctrl_init(struct cci_device *cci_dev)
 	struct msm_pinctrl_info *cci_pctrl = NULL;
 
 	cci_pctrl = &cci_dev->cci_pinctrl;
+	if (!IS_ERR_OR_NULL(cci_pctrl->pinctrl))
+		return 0;
 	cci_pctrl->pinctrl = devm_pinctrl_get(&cci_dev->pdev->dev);
 	if (IS_ERR_OR_NULL(cci_pctrl->pinctrl)) {
 		pr_err("%s:%d devm_pinctrl_get cci_pinctrl failed\n",
@@ -1246,18 +1248,22 @@ static int32_t msm_cci_init(struct v4l2_subdev *sd,
 	} else {
 		cci_dev->cci_pinctrl_status = 1;
 	}
-	rc = msm_camera_request_gpio_table(cci_dev->cci_gpio_tbl,
-		cci_dev->cci_gpio_tbl_size, 1);
 	if (cci_dev->cci_pinctrl_status) {
 		ret = pinctrl_select_state(cci_dev->cci_pinctrl.pinctrl,
 				cci_dev->cci_pinctrl.gpio_state_active);
-		if (ret)
+		if (ret) {
 			pr_err("%s:%d cannot set pin to active state\n",
 				__func__, __LINE__);
-	}
-	if (rc < 0) {
-		CDBG("%s: request gpio failed\n", __func__);
-		goto request_gpio_failed;
+			rc = ret;
+			goto request_gpio_failed;
+		}
+	} else {
+		rc = msm_camera_request_gpio_table(cci_dev->cci_gpio_tbl,
+			cci_dev->cci_gpio_tbl_size, 1);
+		if (rc < 0) {
+			CDBG("%s: request gpio failed\n", __func__);
+			goto request_gpio_failed;
+		}
 	}
 	cci_dev->reg_ptr = regulator_get(&(cci_dev->pdev->dev),
 					 "qcom,gdscr-vdd");
@@ -1348,9 +1354,10 @@ clk_enable_failed:
 		if (ret)
 			pr_err("%s:%d cannot set pin to suspend state\n",
 				__func__, __LINE__);
+	} else {
+		msm_camera_request_gpio_table(cci_dev->cci_gpio_tbl,
+			cci_dev->cci_gpio_tbl_size, 0);
 	}
-	msm_camera_request_gpio_table(cci_dev->cci_gpio_tbl,
-		cci_dev->cci_gpio_tbl_size, 0);
 
 	if (!IS_ERR_OR_NULL(cci_dev->reg_ptr)) {
 		regulator_disable(cci_dev->reg_ptr);
@@ -1393,12 +1400,13 @@ static int32_t msm_cci_release(struct v4l2_subdev *sd)
 		rc = pinctrl_select_state(cci_dev->cci_pinctrl.pinctrl,
 				cci_dev->cci_pinctrl.gpio_state_suspend);
 		if (rc)
-			pr_err("%s:%d cannot set pin to active state\n",
+			pr_err("%s:%d cannot set pin to suspend state\n",
 				__func__, __LINE__);
+	} else {
+		msm_camera_request_gpio_table(cci_dev->cci_gpio_tbl,
+			cci_dev->cci_gpio_tbl_size, 0);
 	}
 	cci_dev->cci_pinctrl_status = 0;
-	msm_camera_request_gpio_table(cci_dev->cci_gpio_tbl,
-		cci_dev->cci_gpio_tbl_size, 0);
 	for (i = 0; i < MASTER_MAX; i++)
 		cci_dev->i2c_freq_mode[i] = I2C_MAX_MODES;
 	cci_dev->cci_state = CCI_STATE_DISABLED;
@@ -1986,8 +1994,7 @@ static int msm_cci_probe(struct platform_device *pdev)
 		rc = -ENODEV;
 		goto cci_no_resource;
 	}
-	new_cci_dev->irq = platform_get_resource_byname(pdev,
-					IORESOURCE_IRQ, "cci");
+	new_cci_dev->irq = cam_get_irq_resource(pdev, "cci");
 	if (!new_cci_dev->irq) {
 		CDBG("%s: no irq resource?\n", __func__);
 		rc = -ENODEV;
@@ -2025,9 +2032,6 @@ static int msm_cci_probe(struct platform_device *pdev)
 	msm_cci_init_cci_params(new_cci_dev);
 	msm_cci_init_clk_params(new_cci_dev);
 	msm_cci_init_gpio_params(new_cci_dev);
-	rc = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
-	if (rc)
-		pr_err("%s: failed to add child nodes, rc=%d\n", __func__, rc);
 	new_cci_dev->cci_state = CCI_STATE_DISABLED;
 	g_cci_subdev = &new_cci_dev->msm_sd.sd;
 	for (i = 0; i < MASTER_MAX; i++) {
@@ -2036,6 +2040,9 @@ static int msm_cci_probe(struct platform_device *pdev)
 		if (!new_cci_dev->write_wq[i])
 			pr_err("Failed to create write wq\n");
 	}
+	rc = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
+	if (rc)
+		pr_err("%s: failed to add child nodes, rc=%d\n", __func__, rc);
 	CDBG("%s cci subdev %pK\n", __func__, &new_cci_dev->msm_sd.sd);
 	CDBG("%s line %d\n", __func__, __LINE__);
 	return 0;
@@ -2046,7 +2053,7 @@ cci_release_mem:
 cci_no_resource:
 	mutex_destroy(&new_cci_dev->mutex);
 	kfree(new_cci_dev);
-	return 0;
+	return rc;
 }
 
 static void msm_cci_exit(struct platform_device *pdev)

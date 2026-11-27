@@ -530,7 +530,9 @@ int msm_camera_config_single_vreg(struct device *dev,
 		CDBG("%s enable %s\n", __func__, vreg_name);
 		*reg_ptr = regulator_get(dev, vreg_name);
 		if (IS_ERR(*reg_ptr)) {
-			pr_err("%s: %s get failed\n", __func__, vreg_name);
+			rc = PTR_ERR(*reg_ptr);
+			pr_err("%s: %s get failed (%d)\n",
+			       __func__, vreg_name, rc);
 			*reg_ptr = NULL;
 			goto vreg_get_fail;
 		}
@@ -595,7 +597,7 @@ vreg_set_voltage_fail:
 	*reg_ptr = NULL;
 
 vreg_get_fail:
-	return -ENODEV;
+	return rc ? rc : -ENODEV;
 }
 
 int msm_camera_request_gpio_table(struct gpio *gpio_tbl, uint8_t size,

@@ -970,8 +970,7 @@ static int csiphy_probe(struct platform_device *pdev)
 		rc = -ENODEV;
 		goto csiphy_no_resource;
 	}
-	new_csiphy_dev->irq = platform_get_resource_byname(pdev,
-					IORESOURCE_IRQ, "csiphy");
+	new_csiphy_dev->irq = cam_get_irq_resource(pdev, "csiphy");
 	if (!new_csiphy_dev->irq) {
 		pr_err("%s: no irq resource?\n", __func__);
 		rc = -ENODEV;
@@ -1063,7 +1062,7 @@ csiphy_no_resource:
 	mutex_destroy(&new_csiphy_dev->mutex);
 	kfree(new_csiphy_dev->ctrl_reg);
 	kfree(new_csiphy_dev);
-	return 0;
+	return rc;
 }
 
 static const struct of_device_id msm_csiphy_dt_match[] = {

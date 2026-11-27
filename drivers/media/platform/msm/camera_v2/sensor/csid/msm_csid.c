@@ -1025,8 +1025,7 @@ static int csid_probe(struct platform_device *pdev)
 		rc = -ENODEV;
 		goto csid_no_resource;
 	}
-	new_csid_dev->irq = platform_get_resource_byname(pdev,
-					IORESOURCE_IRQ, "csid");
+	new_csid_dev->irq = cam_get_irq_resource(pdev, "csid");
 	if (!new_csid_dev->irq) {
 		pr_err("%s: no irq resource?\n", __func__);
 		rc = -ENODEV;
@@ -1119,7 +1118,7 @@ csid_no_resource:
 	mutex_destroy(&new_csid_dev->mutex);
 	kfree(new_csid_dev->ctrl_reg);
 	kfree(new_csid_dev);
-	return 0;
+	return rc;
 }
 
 static const struct of_device_id msm_csid_dt_match[] = {

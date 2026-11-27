@@ -62,7 +62,10 @@ static const struct of_device_id msm_sensor_driver_dt_match[] = {
 
 MODULE_DEVICE_TABLE(of, msm_sensor_driver_dt_match);
 
+static int32_t msm_sensor_driver_platform_probe(struct platform_device *pdev);
+
 static struct platform_driver msm_sensor_platform_driver = {
+	.probe = msm_sensor_driver_platform_probe,
 	.driver = {
 		.name = "qcom,camera",
 		.owner = THIS_MODULE,
@@ -1055,7 +1058,12 @@ static int32_t msm_sensor_driver_get_gpio_data(
 		goto FREE_GPIO_CONF;
 	}
 	for (i = 0; i < gpio_array_size; i++) {
-		gpio_array[i] = of_get_gpio(of_node, i);
+		int gpio = of_get_gpio(of_node, i);
+		if (gpio < 0) {
+			rc = gpio;
+			goto FREE_GPIO_CONF;
+		}
+		gpio_array[i] = gpio;
 		CDBG("gpio_array[%d] = %d", i, gpio_array[i]);
 	}
 
@@ -1428,17 +1436,11 @@ static int __init msm_sensor_driver_init(void)
 	int32_t rc = 0;
 
 	CDBG("Enter");
-	rc = platform_driver_probe(&msm_sensor_platform_driver,
-		msm_sensor_driver_platform_probe);
-	if (!rc) {
-		CDBG("probe success");
-		return rc;
-	} else {
-		CDBG("probe i2c");
-		rc = i2c_add_driver(&msm_sensor_driver_i2c);
-	}
+	rc = platform_driver_register(&msm_sensor_platform_driver);
+	if (rc < 0)
+		pr_err("%s: platform_driver_register failed %d\n", __func__, rc);
 
-	return rc;
+	return i2c_add_driver(&msm_sensor_driver_i2c);
 }
 
 

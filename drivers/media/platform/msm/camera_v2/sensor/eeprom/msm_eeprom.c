@@ -675,10 +675,12 @@ static int eeprom_config_read_cal_data(struct msm_eeprom_ctrl_t *e_ctrl,
 	int rc;
 
 	/* check range */
-	if (cdata->cfg.read_data.num_bytes >
-		e_ctrl->cal_data.num_data) {
-		CDBG("%s: Invalid size. exp %u, req %u\n", __func__,
-			e_ctrl->cal_data.num_data,
+	if (cdata->cfg.read_data.addr >= e_ctrl->cal_data.num_data ||
+	    cdata->cfg.read_data.num_bytes >
+		e_ctrl->cal_data.num_data - cdata->cfg.read_data.addr) {
+		pr_err("%s: Invalid range. total %u, addr %u, req %u\n",
+			__func__, e_ctrl->cal_data.num_data,
+			cdata->cfg.read_data.addr,
 			cdata->cfg.read_data.num_bytes);
 		return -EINVAL;
 	}
@@ -1166,7 +1168,12 @@ static int msm_eeprom_get_dt_data(struct msm_eeprom_ctrl_t *e_ctrl)
 			goto ERROR3;
 		}
 		for (i = 0; i < gpio_array_size; i++) {
-			gpio_array[i] = of_get_gpio(of_node, i);
+			int gpio = of_get_gpio(of_node, i);
+			if (gpio < 0) {
+				rc = gpio;
+				goto ERROR4;
+			}
+			gpio_array[i] = gpio;
 			CDBG("%s gpio_array[%d] = %d\n", __func__, i,
 				gpio_array[i]);
 		}
@@ -1481,10 +1488,12 @@ static int eeprom_config_read_cal_data32(struct msm_eeprom_ctrl_t *e_ctrl,
 	cdata.cfg.read_data.num_bytes = cdata32->cfg.read_data.num_bytes;
 	cdata.cfg.read_data.addr = cdata32->cfg.read_data.addr;
 	/* check range */
-	if (cdata.cfg.read_data.num_bytes >
-	    e_ctrl->cal_data.num_data) {
-		CDBG("%s: Invalid size. exp %u, req %u\n", __func__,
-			e_ctrl->cal_data.num_data,
+	if (cdata.cfg.read_data.addr >= e_ctrl->cal_data.num_data ||
+	    cdata.cfg.read_data.num_bytes >
+	    e_ctrl->cal_data.num_data - cdata.cfg.read_data.addr) {
+		pr_err("%s: Invalid range. total %u, addr %u, req %u\n",
+			__func__, e_ctrl->cal_data.num_data,
+			cdata.cfg.read_data.addr,
 			cdata.cfg.read_data.num_bytes);
 		return -EINVAL;
 	}
@@ -1977,6 +1986,7 @@ static struct platform_driver msm_eeprom_platform_driver = {
 		.owner = THIS_MODULE,
 		.of_match_table = msm_eeprom_dt_match,
 	},
+	.probe = msm_eeprom_platform_probe,
 	.remove = msm_eeprom_platform_remove,
 };
 
@@ -2010,8 +2020,7 @@ static int __init msm_eeprom_init_module(void)
 {
 	int rc = 0;
 	CDBG("%s E\n", __func__);
-	rc = platform_driver_probe(&msm_eeprom_platform_driver,
-		msm_eeprom_platform_probe);
+	rc = platform_driver_register(&msm_eeprom_platform_driver);
 	CDBG("%s:%d platform rc %d\n", __func__, __LINE__, rc);
 	rc = spi_register_driver(&msm_eeprom_spi_driver);
 	CDBG("%s:%d spi rc %d\n", __func__, __LINE__, rc);
