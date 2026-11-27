@@ -938,6 +938,7 @@ static struct clk_rcg2 csi2_clk_src = {
 };
 
 static const struct freq_tbl ftbl_camss_gp0_clk_src[] = {
+	F(24000000, P_GPLL0_OUT_MAIN, 1, 3, 100),
 	F(100000000, P_GPLL0_OUT_MAIN, 8, 0, 0),
 	F(200000000, P_GPLL0_OUT_MAIN, 4, 0, 0),
 	F(266670000, P_GPLL0_OUT_MAIN, 3, 0, 0),
@@ -959,6 +960,7 @@ static struct clk_rcg2 camss_gp0_clk_src = {
 };
 
 static const struct freq_tbl ftbl_camss_gp1_clk_src[] = {
+	F(24000000, P_GPLL0_OUT_MAIN, 1, 3, 100),
 	F(100000000, P_GPLL0_OUT_MAIN, 8, 0, 0),
 	F(200000000, P_GPLL0_OUT_MAIN, 4, 0, 0),
 	F(266670000, P_GPLL0_OUT_MAIN, 3, 0, 0),
