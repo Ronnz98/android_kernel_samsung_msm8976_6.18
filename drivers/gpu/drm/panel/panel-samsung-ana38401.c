@@ -34,6 +34,7 @@ struct ana38401_panel {
 	u8 gamma_tables[ANA38401_LUMINANCE_MAX][ANA38401_GAMMA_SET_MAX];
 	bool mtp_loaded;
 	int last_bl_idx;
+	unsigned int saved_bl_idx;
 	bool prepared;
 	bool powered;
 };
@@ -87,8 +88,13 @@ static int ana38401_dsi_write_type(struct mipi_dsi_device *dsi, u8 type,
 				d, ARRAY_SIZE(d));			\
 })
 
-/* 65-step AID + ELVSS + CAPS brightness table from dsi-panel-ana38401-ams968hh01.dtsi */
+/*
+ * 65-step AID + smart_acl_elvss (ACL ON) + CAPS + non-linear
+ * candela_map_table_revA upper bounds from
+ * dsi_panel_ANA38401_AMS968HH01_qxga_octa_cmd.dtsi.
+ */
 struct ana38401_bl_entry {
+	u8 bl_max;
 	u8 aid_hi;
 	u8 aid_lo;
 	u8 elvss;
@@ -96,72 +102,108 @@ struct ana38401_bl_entry {
 };
 
 static const struct ana38401_bl_entry ana38401_bl_table[] = {
-	{ 0x01, 0x7F, 0x19, 0x81 }, /*  0:   2 cd/m^2 */
-	{ 0x01, 0x7D, 0x19, 0x81 }, /*  1:   3 cd/m^2 */
-	{ 0x01, 0x7A, 0x19, 0x81 }, /*  2:   4 cd/m^2 */
-	{ 0x01, 0x78, 0x1A, 0x81 }, /*  3:   5 cd/m^2 */
-	{ 0x01, 0x75, 0x1A, 0x81 }, /*  4:   6 cd/m^2 */
-	{ 0x01, 0x72, 0x1A, 0x81 }, /*  5:   7 cd/m^2 */
-	{ 0x01, 0x6F, 0x1A, 0x81 }, /*  6:   8 cd/m^2 */
-	{ 0x01, 0x6C, 0x1A, 0x81 }, /*  7:   9 cd/m^2 */
-	{ 0x01, 0x69, 0x1A, 0x81 }, /*  8:  10 cd/m^2 */
-	{ 0x01, 0x67, 0x1B, 0x81 }, /*  9:  11 cd/m^2 */
-	{ 0x01, 0x64, 0x1B, 0x81 }, /* 10:  12 cd/m^2 */
-	{ 0x01, 0x61, 0x1B, 0x81 }, /* 11:  13 cd/m^2 */
-	{ 0x01, 0x5E, 0x1B, 0x81 }, /* 12:  14 cd/m^2 */
-	{ 0x01, 0x5A, 0x1B, 0x81 }, /* 13:  15 cd/m^2 */
-	{ 0x01, 0x58, 0x1C, 0x81 }, /* 14:  16 cd/m^2 */
-	{ 0x01, 0x56, 0x1C, 0x81 }, /* 15:  17 cd/m^2 */
-	{ 0x01, 0x50, 0x1C, 0x81 }, /* 16:  19 cd/m^2 */
-	{ 0x01, 0x4D, 0x1C, 0x81 }, /* 17:  20 cd/m^2 */
-	{ 0x01, 0x48, 0x1D, 0x81 }, /* 18:  21 cd/m^2 */
-	{ 0x01, 0x45, 0x1D, 0x81 }, /* 19:  22 cd/m^2 */
-	{ 0x01, 0x3F, 0x1D, 0x81 }, /* 20:  24 cd/m^2 */
-	{ 0x01, 0x3C, 0x1D, 0x81 }, /* 21:  25 cd/m^2 */
-	{ 0x01, 0x36, 0x1E, 0x81 }, /* 22:  27 cd/m^2 */
-	{ 0x01, 0x30, 0x1E, 0x81 }, /* 23:  29 cd/m^2 */
-	{ 0x01, 0x2C, 0x1E, 0x81 }, /* 24:  30 cd/m^2 */
-	{ 0x01, 0x26, 0x1F, 0x81 }, /* 25:  32 cd/m^2 */
-	{ 0x01, 0x1F, 0x1F, 0x81 }, /* 26:  34 cd/m^2 */
-	{ 0x01, 0x16, 0x20, 0x81 }, /* 27:  37 cd/m^2 */
-	{ 0x01, 0x0F, 0x20, 0x81 }, /* 28:  39 cd/m^2 */
-	{ 0x01, 0x09, 0x20, 0x85 }, /* 29:  41 cd/m^2 */
-	{ 0x00, 0xFF, 0x21, 0x85 }, /* 30:  44 cd/m^2 */
-	{ 0x00, 0xF5, 0x21, 0x85 }, /* 31:  47 cd/m^2 */
-	{ 0x00, 0xEB, 0x21, 0x85 }, /* 32:  50 cd/m^2 */
-	{ 0x00, 0xE1, 0x21, 0x85 }, /* 33:  53 cd/m^2 */
-	{ 0x00, 0xD7, 0x21, 0x85 }, /* 34:  56 cd/m^2 */
-	{ 0x00, 0xC9, 0x21, 0x85 }, /* 35:  60 cd/m^2 */
-	{ 0x00, 0xBB, 0x21, 0x85 }, /* 36:  64 cd/m^2 */
-	{ 0x00, 0xAD, 0x21, 0x85 }, /* 37:  68 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 38:  72 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 39:  77 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 40:  82 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 41:  87 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 42:  93 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 43:  98 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 44: 105 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 45: 111 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 46: 119 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 47: 126 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 48: 134 cd/m^2 */
-	{ 0x00, 0x99, 0x21, 0x85 }, /* 49: 143 cd/m^2 */
-	{ 0x00, 0x99, 0x20, 0x85 }, /* 50: 152 cd/m^2 */
-	{ 0x00, 0x99, 0x20, 0x85 }, /* 51: 162 cd/m^2 */
-	{ 0x00, 0x99, 0x1F, 0x85 }, /* 52: 172 cd/m^2 */
-	{ 0x00, 0x86, 0x1F, 0x85 }, /* 53: 183 cd/m^2 */
-	{ 0x00, 0x71, 0x1F, 0x85 }, /* 54: 195 cd/m^2 */
-	{ 0x00, 0x5C, 0x1F, 0x85 }, /* 55: 207 cd/m^2 */
-	{ 0x00, 0x45, 0x1E, 0x85 }, /* 56: 220 cd/m^2 */
-	{ 0x00, 0x2B, 0x1E, 0x85 }, /* 57: 234 cd/m^2 */
-	{ 0x00, 0x0E, 0x1E, 0x85 }, /* 58: 249 cd/m^2 */
-	{ 0x00, 0x0E, 0x1D, 0x85 }, /* 59: 265 cd/m^2 */
-	{ 0x00, 0x0E, 0x1D, 0x85 }, /* 60: 282 cd/m^2 */
-	{ 0x00, 0x0E, 0x1C, 0x85 }, /* 61: 300 cd/m^2 */
-	{ 0x00, 0x0E, 0x1B, 0x85 }, /* 62: 316 cd/m^2 */
-	{ 0x00, 0x0E, 0x1A, 0x85 }, /* 63: 333 cd/m^2 */
-	{ 0x00, 0x0E, 0x19, 0x85 }, /* 64: 360 cd/m^2 */
+	{   2, 0x01, 0x7F, 0x19, 0x81 }, /*  0:   2 cd/m^2 */
+	{   3, 0x01, 0x7D, 0x19, 0x81 }, /*  1:   3 cd/m^2 */
+	{   4, 0x01, 0x7A, 0x19, 0x81 }, /*  2:   4 cd/m^2 */
+	{   5, 0x01, 0x78, 0x1A, 0x81 }, /*  3:   5 cd/m^2 */
+	{   6, 0x01, 0x75, 0x1A, 0x81 }, /*  4:   6 cd/m^2 */
+	{   7, 0x01, 0x72, 0x1A, 0x81 }, /*  5:   7 cd/m^2 */
+	{   8, 0x01, 0x6F, 0x1A, 0x81 }, /*  6:   8 cd/m^2 */
+	{   9, 0x01, 0x6C, 0x1A, 0x81 }, /*  7:   9 cd/m^2 */
+	{  10, 0x01, 0x69, 0x1A, 0x81 }, /*  8:  10 cd/m^2 */
+	{  11, 0x01, 0x67, 0x1B, 0x81 }, /*  9:  11 cd/m^2 */
+	{  12, 0x01, 0x64, 0x1B, 0x81 }, /* 10:  12 cd/m^2 */
+	{  13, 0x01, 0x61, 0x1B, 0x81 }, /* 11:  13 cd/m^2 */
+	{  14, 0x01, 0x5E, 0x1B, 0x81 }, /* 12:  14 cd/m^2 */
+	{  15, 0x01, 0x5A, 0x1B, 0x81 }, /* 13:  15 cd/m^2 */
+	{  16, 0x01, 0x58, 0x1C, 0x81 }, /* 14:  16 cd/m^2 */
+	{  17, 0x01, 0x56, 0x1C, 0x81 }, /* 15:  17 cd/m^2 */
+	{  18, 0x01, 0x50, 0x1C, 0x81 }, /* 16:  19 cd/m^2 */
+	{  19, 0x01, 0x4D, 0x1C, 0x81 }, /* 17:  20 cd/m^2 */
+	{  20, 0x01, 0x48, 0x1D, 0x81 }, /* 18:  21 cd/m^2 */
+	{  21, 0x01, 0x45, 0x1D, 0x81 }, /* 19:  22 cd/m^2 */
+	{  22, 0x01, 0x3F, 0x1D, 0x81 }, /* 20:  24 cd/m^2 */
+	{  23, 0x01, 0x3C, 0x1D, 0x81 }, /* 21:  25 cd/m^2 */
+	{  24, 0x01, 0x36, 0x1E, 0x81 }, /* 22:  27 cd/m^2 */
+	{  25, 0x01, 0x30, 0x1E, 0x81 }, /* 23:  29 cd/m^2 */
+	{  26, 0x01, 0x2C, 0x1E, 0x81 }, /* 24:  30 cd/m^2 */
+	{  27, 0x01, 0x26, 0x1F, 0x81 }, /* 25:  32 cd/m^2 */
+	{  28, 0x01, 0x1F, 0x1F, 0x81 }, /* 26:  34 cd/m^2 */
+	{  29, 0x01, 0x16, 0x20, 0x81 }, /* 27:  37 cd/m^2 */
+	{  30, 0x01, 0x0F, 0x20, 0x81 }, /* 28:  39 cd/m^2 */
+	{  32, 0x01, 0x09, 0x20, 0x85 }, /* 29:  41 cd/m^2 */
+	{  34, 0x00, 0xFF, 0x21, 0x85 }, /* 30:  44 cd/m^2 */
+	{  36, 0x00, 0xF5, 0x21, 0x85 }, /* 31:  47 cd/m^2 */
+	{  38, 0x00, 0xEB, 0x21, 0x85 }, /* 32:  50 cd/m^2 */
+	{  40, 0x00, 0xE1, 0x21, 0x85 }, /* 33:  53 cd/m^2 */
+	{  42, 0x00, 0xD7, 0x21, 0x85 }, /* 34:  56 cd/m^2 */
+	{  45, 0x00, 0xC9, 0x21, 0x85 }, /* 35:  60 cd/m^2 */
+	{  48, 0x00, 0xBB, 0x21, 0x85 }, /* 36:  64 cd/m^2 */
+	{  51, 0x00, 0xAD, 0x21, 0x85 }, /* 37:  68 cd/m^2 */
+	{  54, 0x00, 0x99, 0x21, 0x85 }, /* 38:  72 cd/m^2 */
+	{  57, 0x00, 0x99, 0x21, 0x85 }, /* 39:  77 cd/m^2 */
+	{  60, 0x00, 0x99, 0x21, 0x85 }, /* 40:  82 cd/m^2 */
+	{  64, 0x00, 0x99, 0x21, 0x85 }, /* 41:  87 cd/m^2 */
+	{  68, 0x00, 0x99, 0x21, 0x85 }, /* 42:  93 cd/m^2 */
+	{  72, 0x00, 0x99, 0x21, 0x85 }, /* 43:  98 cd/m^2 */
+	{  77, 0x00, 0x99, 0x21, 0x85 }, /* 44: 105 cd/m^2 */
+	{  81, 0x00, 0x99, 0x21, 0x85 }, /* 45: 111 cd/m^2 */
+	{  87, 0x00, 0x99, 0x21, 0x85 }, /* 46: 119 cd/m^2 */
+	{  92, 0x00, 0x99, 0x21, 0x85 }, /* 47: 126 cd/m^2 */
+	{  98, 0x00, 0x99, 0x21, 0x85 }, /* 48: 134 cd/m^2 */
+	{ 105, 0x00, 0x99, 0x21, 0x85 }, /* 49: 143 cd/m^2 */
+	{ 111, 0x00, 0x99, 0x20, 0x85 }, /* 50: 152 cd/m^2 */
+	{ 119, 0x00, 0x99, 0x20, 0x85 }, /* 51: 162 cd/m^2 */
+	{ 126, 0x00, 0x99, 0x1F, 0x85 }, /* 52: 172 cd/m^2 */
+	{ 134, 0x00, 0x86, 0x1F, 0x85 }, /* 53: 183 cd/m^2 */
+	{ 143, 0x00, 0x71, 0x1F, 0x85 }, /* 54: 195 cd/m^2 */
+	{ 151, 0x00, 0x5C, 0x1F, 0x85 }, /* 55: 207 cd/m^2 */
+	{ 161, 0x00, 0x45, 0x1E, 0x85 }, /* 56: 220 cd/m^2 */
+	{ 171, 0x00, 0x2B, 0x1E, 0x85 }, /* 57: 234 cd/m^2 */
+	{ 182, 0x00, 0x0E, 0x1E, 0x85 }, /* 58: 249 cd/m^2 */
+	{ 194, 0x00, 0x0E, 0x1E, 0x85 }, /* 59: 265 cd/m^2 (smart_acl_elvss) */
+	{ 206, 0x00, 0x0E, 0x1E, 0x85 }, /* 60: 282 cd/m^2 (smart_acl_elvss) */
+	{ 220, 0x00, 0x0E, 0x1D, 0x85 }, /* 61: 300 cd/m^2 (smart_acl_elvss) */
+	{ 231, 0x00, 0x0E, 0x1C, 0x85 }, /* 62: 316 cd/m^2 (smart_acl_elvss) */
+	{ 243, 0x00, 0x0E, 0x1C, 0x85 }, /* 63: 333 cd/m^2 (smart_acl_elvss) */
+	{ 255, 0x00, 0x0E, 0x1B, 0x85 }, /* 64: 360 cd/m^2 (smart_acl_elvss) */
 };
+
+/* Stock 3.10 DSI0_UI_STANDARD_MDNIE (default UI_APP + STANDARD_MODE) */
+static const u8 ana38401_mdnie_ui_standard_1[] = {
+	0xB9, /* Start offset 0x08A8 */
+	0x20, 0x67, 0xa9, 0x17, 0x29, 0x19, 0x27,
+	0x00, 0x59, 0x0b, 0x00, 0x31, 0xf4, 0x00, 0x51, 0xec, 0x00, 0x34, 0x83,
+	0xff, 0x50, 0x60, 0xff, 0xff, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff,
+	0x00, 0xe6, 0xef, 0x30, 0xe6, 0x38, 0xfb, 0x00, 0x5c, 0xd5, 0xe6, 0x38,
+	0xee, 0x3a, 0xed, 0x43, 0x53, 0xd2, 0xff, 0x00, 0xfb, 0x00, 0xf2, 0x00,
+};
+
+static const u8 ana38401_mdnie_ui_standard_2[] = {
+	0xB9, /* Start offset 0x0842 */
+	0x01, 0x00, 0x3c, 0x98, 0x24, 0x00, 0xb3, 0x01, 0x0e, 0x01, 0x00, 0x66,
+	0x17, 0x03, 0x96, 0x00, 0xff, 0x00, 0x00, 0x07, 0xff, 0x07, 0xff, 0x14,
+	0x00, 0x0a, 0x00, 0x32, 0x01, 0xf4, 0x0b, 0x8a, 0x20, 0x2d, 0x6e, 0x99,
+	0x1b, 0x17, 0x14, 0x1e, 0x02, 0x5f, 0x02, 0xc8, 0x03, 0x33, 0x02, 0x22,
+	0x10, 0x10, 0x07, 0x07, 0x01, 0x00,
+	0x00, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0x20,
+	0x02, 0x1b, 0x02, 0x1b, 0x02, 0x1b, 0x02, 0x1b,
+	0x09, 0xa6, 0x09, 0xa6, 0x09, 0xa6, 0x09, 0xa6,
+	0x00, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0x20,
+	0x00, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0x20,
+	0x00, 0x20, 0x00, 0x20, 0x00, 0x20, 0x00, 0xFF,
+};
+
+static unsigned int ana38401_bl_to_idx(u32 brightness)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(ana38401_bl_table); i++) {
+		if (brightness <= ana38401_bl_table[i].bl_max)
+			return i;
+	}
+	return ARRAY_SIZE(ana38401_bl_table) - 1;
+}
 
 static int ana38401_send_gamma(struct mipi_dsi_device *dsi,
 			       const u8 gamma[ANA38401_GAMMA_SET_MAX])
@@ -248,9 +290,98 @@ static void ana38401_load_mtp(struct ana38401_panel *ctx)
 		 ANA38401_GAMMA_SET_MAX, ctx->gamma_tables[64]);
 }
 
+static int ana38401_send_mdnie(struct ana38401_panel *ctx)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi[0];
+	int ret;
+
+	ret = ana38401_dcs_short1(dsi, 0xb0, 0xa8);
+	if (ret)
+		return ret;
+	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
+				      ana38401_mdnie_ui_standard_1,
+				      sizeof(ana38401_mdnie_ui_standard_1));
+	if (ret)
+		return ret;
+
+	ret = ana38401_dcs_short1(dsi, 0xb0, 0x42);
+	if (ret)
+		return ret;
+	return ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
+				       ana38401_mdnie_ui_standard_2,
+				       sizeof(ana38401_mdnie_ui_standard_2));
+}
+
+static int ana38401_apply_brightness(struct ana38401_panel *ctx,
+				     unsigned int idx, bool force)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi[0];
+	const struct ana38401_bl_entry *e;
+	u8 aid_cmd[4];
+	u8 elvss_cmd[2];
+	u8 caps_cmd[2];
+	int ret;
+
+	if (!force && (int)idx == ctx->last_bl_idx)
+		return 0;
+
+	e = &ana38401_bl_table[idx];
+
+	/* Send brightness updates in HS mode */
+	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+
+	aid_cmd[0] = 0x90;
+	aid_cmd[1] = e->aid_hi;
+	aid_cmd[2] = 0x00;
+	aid_cmd[3] = e->aid_lo;
+	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
+				      aid_cmd, sizeof(aid_cmd));
+	if (ret)
+		return ret;
+
+	ret = ana38401_dcs_short1(dsi, 0xb0, 0x67);
+	if (ret)
+		return ret;
+	elvss_cmd[0] = 0xb2;
+	elvss_cmd[1] = e->elvss;
+	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
+				      elvss_cmd, sizeof(elvss_cmd));
+	if (ret)
+		return ret;
+
+	ret = ana38401_dcs_short1(dsi, 0xb0, 0x6d);
+	if (ret)
+		return ret;
+	caps_cmd[0] = 0xb2;
+	caps_cmd[1] = e->caps;
+	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
+				      caps_cmd, sizeof(caps_cmd));
+	if (ret)
+		return ret;
+
+	/* Calibrated smart-dimming gamma for this luminance step */
+	if (ctx->mtp_loaded) {
+		ret = ana38401_send_gamma(dsi, ctx->gamma_tables[idx]);
+		if (ret)
+			return ret;
+	}
+
+	/* Commit brightness update */
+	ret = ana38401_dcs_short1(dsi, 0xb0, 0x35);
+	if (ret)
+		return ret;
+	ret = ana38401_dcs_long(dsi, 0xb2, 0x01);
+	if (ret)
+		return ret;
+
+	ctx->last_bl_idx = idx;
+	return 0;
+}
+
 static int ana38401_on(struct ana38401_panel *ctx)
 {
 	struct mipi_dsi_device *dsi = ctx->dsi[0];
+	unsigned int init_bl_idx;
 	int ret;
 
 	/* Init commands are sent over left (master) DSI in LP mode */
@@ -258,6 +389,53 @@ static int ana38401_on(struct ana38401_panel *ctx)
 
 	/* Wait 57ms after LP11 before DCS init (qcom,mdss-dsi-init-delay-us) */
 	usleep_range(57000, 60000);
+
+	/*
+	 * Stock 3.10 manufacture_read_pre_tx_cmds + one-time boot ID/MTP read.
+	 * Subsequent wakes skip BTA reads and execute the clean on-command
+	 * sequence without interruption.
+	 */
+	if (!ctx->mtp_loaded) {
+		u8 id[3] = { 0 };
+		int r0, r1, r2;
+
+		ret = ana38401_dcs_short1(dsi, 0xb0, 0x34);
+		if (ret)
+			return ret;
+		ret = ana38401_dcs_long(dsi, 0xb2, 0x64, 0x00);
+		if (ret)
+			return ret;
+
+		ret = ana38401_dcs_short1(dsi, 0xb0, 0xd9);
+		if (ret)
+			return ret;
+		ret = ana38401_dcs_long(dsi, 0xb1, 0x08);
+		if (ret)
+			return ret;
+
+		ret = ana38401_dcs_short1(dsi, 0xb0, 0x51);
+		if (ret)
+			return ret;
+		ret = ana38401_dcs_long(dsi, 0xb1, 0x06);
+		if (ret)
+			return ret;
+
+		ret = ana38401_dcs_short1(dsi, 0xb0, 0x75);
+		if (ret)
+			return ret;
+		ret = ana38401_dcs_long(dsi, 0xb2, 0x28);
+		if (ret)
+			return ret;
+
+		r0 = mipi_dsi_dcs_read(dsi, 0xda, &id[0], 1);
+		r1 = mipi_dsi_dcs_read(dsi, 0xdb, &id[1], 1);
+		r2 = mipi_dsi_dcs_read(dsi, 0xdc, &id[2], 1);
+		dev_info(&dsi->dev, "ANA38401 ID=%02x%02x%02x (r=%d,%d,%d)\n",
+			 id[0], id[1], id[2], r0, r1, r2);
+
+		/* Read factory MTP gamma calibration & build 65 tables */
+		ana38401_load_mtp(ctx);
+	}
 
 	/* Check fail off */
 	ret = ana38401_dcs_short1(dsi, 0xb0, 0x34);
@@ -290,21 +468,6 @@ static int ana38401_on(struct ana38401_panel *ctx)
 	ret = ana38401_dcs_long(dsi, 0xb1, 0x06);
 	if (ret)
 		return ret;
-
-	/* Verify panel ID right after manufacture_read_pre_tx_cmds (before UPLL_F=35/0x29) */
-	{
-		u8 id[3] = { 0 };
-		int r0, r1, r2;
-
-		r0 = mipi_dsi_dcs_read(dsi, 0xda, &id[0], 1);
-		r1 = mipi_dsi_dcs_read(dsi, 0xdb, &id[1], 1);
-		r2 = mipi_dsi_dcs_read(dsi, 0xdc, &id[2], 1);
-		dev_info(&dsi->dev, "ANA38401 ID=%02x%02x%02x (r=%d,%d,%d)\n",
-			 id[0], id[1], id[2], r0, r1, r2);
-	}
-
-	/* Read factory MTP gamma calibration (0xD8 @ 0x5A..0x7E) & build 65 tables */
-	ana38401_load_mtp(ctx);
 
 	/* TSP_HTE / TSP_VTE & Tear Scanline 1526 */
 	ret = ana38401_dcs_short1(dsi, 0xb0, 0x7f);
@@ -350,27 +513,27 @@ static int ana38401_on(struct ana38401_panel *ctx)
 	if (ret)
 		return ret;
 
-	/* 360 nit ELVSS */
+	/* 360 nit smart_acl_elvss */
 	ret = ana38401_dcs_short1(dsi, 0xb0, 0x67);
 	if (ret)
 		return ret;
-	ret = ana38401_dcs_long(dsi, 0xb2, 0x19);
+	ret = ana38401_dcs_long(dsi, 0xb2, 0x1b);
 	if (ret)
 		return ret;
 
-	/* 16 Frame Avg at ACL off */
+	/* 32 Frame Avg at ACL on (stock default acl_status = 1) */
 	ret = ana38401_dcs_short1(dsi, 0xb0, 0x4d);
 	if (ret)
 		return ret;
-	ret = ana38401_dcs_long(dsi, 0xb2, 0x04);
+	ret = ana38401_dcs_long(dsi, 0xb2, 0x05);
 	if (ret)
 		return ret;
 
-	/* ACL off */
+	/* ACL on (15% default) */
 	ret = ana38401_dcs_short1(dsi, 0xb0, 0x36);
 	if (ret)
 		return ret;
-	ret = ana38401_dcs_long(dsi, 0xb2, 0x10);
+	ret = ana38401_dcs_long(dsi, 0xb2, 0x12);
 	if (ret)
 		return ret;
 
@@ -410,26 +573,27 @@ static int ana38401_on(struct ana38401_panel *ctx)
 	if (ret)
 		return ret;
 
-	/* Re-verify panel ID after full on-command sequence (UPLL_F=35 + 0x29 + 0x35) */
-	{
-		u8 id[3] = { 0 };
-		int r0, r1, r2;
-
-		r0 = mipi_dsi_dcs_read(dsi, 0xda, &id[0], 1);
-		r1 = mipi_dsi_dcs_read(dsi, 0xdb, &id[1], 1);
-		r2 = mipi_dsi_dcs_read(dsi, 0xdc, &id[2], 1);
-		dev_info(&dsi->dev, "ANA38401 post-on ID=%02x%02x%02x (r=%d,%d,%d)\n",
-			 id[0], id[1], id[2], r0, r1, r2);
-	}
-
-	/* Stock 3.10 mdss_dsi_unblank -> mdss_dsi_set_tear_on() in HS mode */
+	/*
+	 * Stock 3.10 mdss_dsi_unblank() sends SET_TEAR_ON (0x35 00) in HS mode,
+	 * followed by mdss_samsung_panel_on_post() applying saved brightness
+	 * and TCON mDNIe (0xB9) before the first frame streams.
+	 */
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+
 	ret = ana38401_dcs_short1(dsi, MIPI_DCS_SET_TEAR_ON, 0x00);
 	if (ret)
 		return ret;
 
-	ctx->last_bl_idx = ARRAY_SIZE(ana38401_bl_table) - 1;
-	return 0;
+	if (ctx->panel.backlight && ctx->panel.backlight->props.brightness > 0)
+		init_bl_idx = ana38401_bl_to_idx(ctx->panel.backlight->props.brightness);
+	else
+		init_bl_idx = ctx->saved_bl_idx;
+
+	ret = ana38401_apply_brightness(ctx, init_bl_idx, true);
+	if (ret)
+		return ret;
+
+	return ana38401_send_mdnie(ctx);
 }
 
 static int ana38401_off(struct ana38401_panel *ctx)
@@ -590,78 +754,17 @@ static int ana38401_bl_update_status(struct backlight_device *bl)
 	struct ana38401_panel *ctx = bl_get_data(bl);
 	struct mipi_dsi_device *dsi = ctx->dsi[0];
 	u32 brightness = backlight_get_brightness(bl);
-	const struct ana38401_bl_entry *e;
-	u8 aid_cmd[4];
-	u8 elvss_cmd[2];
-	u8 caps_cmd[2];
 	unsigned int idx;
-	int ret;
 
 	if (!ctx->prepared || bl->props.power != FB_BLANK_UNBLANK)
 		return 0;
 
-	if (brightness == 0)
-		idx = 0;
-	else
-		idx = min_t(unsigned int,
-			    (brightness * (ARRAY_SIZE(ana38401_bl_table) - 1)) / 255,
-			    ARRAY_SIZE(ana38401_bl_table) - 1);
-
-	if ((int)idx == ctx->last_bl_idx)
-		return 0;
-
+	idx = ana38401_bl_to_idx(brightness);
+	if (brightness > 0)
+		ctx->saved_bl_idx = idx;
 	dev_dbg(&dsi->dev, "bl update: %u -> idx %u\n", brightness, idx);
-	e = &ana38401_bl_table[idx];
 
-	/* Send runtime brightness updates in HS mode while streaming */
-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
-	aid_cmd[0] = 0x90;
-	aid_cmd[1] = e->aid_hi;
-	aid_cmd[2] = 0x00;
-	aid_cmd[3] = e->aid_lo;
-	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
-				      aid_cmd, sizeof(aid_cmd));
-	if (ret)
-		return ret;
-
-	ret = ana38401_dcs_short1(dsi, 0xb0, 0x67);
-	if (ret)
-		return ret;
-	elvss_cmd[0] = 0xb2;
-	elvss_cmd[1] = e->elvss;
-	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
-				      elvss_cmd, sizeof(elvss_cmd));
-	if (ret)
-		return ret;
-
-	ret = ana38401_dcs_short1(dsi, 0xb0, 0x6d);
-	if (ret)
-		return ret;
-	caps_cmd[0] = 0xb2;
-	caps_cmd[1] = e->caps;
-	ret = ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE,
-				      caps_cmd, sizeof(caps_cmd));
-	if (ret)
-		return ret;
-
-	/* Calibrated smart-dimming gamma for this luminance step */
-	if (ctx->mtp_loaded) {
-		ret = ana38401_send_gamma(dsi, ctx->gamma_tables[idx]);
-		if (ret)
-			return ret;
-	}
-
-	/* Commit brightness update */
-	ret = ana38401_dcs_short1(dsi, 0xb0, 0x35);
-	if (ret)
-		return ret;
-	ret = ana38401_dcs_long(dsi, 0xb2, 0x01);
-	if (ret)
-		return ret;
-
-	ctx->last_bl_idx = idx;
-	return 0;
+	return ana38401_apply_brightness(ctx, idx, false);
 }
 
 static const struct backlight_ops ana38401_bl_ops = {
@@ -744,6 +847,7 @@ static int ana38401_probe(struct mipi_dsi_device *dsi)
 		ctx->orientation = DRM_MODE_PANEL_ORIENTATION_NORMAL;
 
 	ctx->panel.prepare_prev_first = true;
+	ctx->saved_bl_idx = 52; /* ~172 cd/m^2 default wake brightness */
 
 	ctx->panel.backlight = devm_backlight_device_register(dev, "panel0-backlight",
 							      dev, ctx,
