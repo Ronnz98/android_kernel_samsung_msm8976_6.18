@@ -851,11 +851,28 @@ static void dsi_28nm_phy_regulator_enable_dcdc(struct msm_dsi_phy *phy)
 {
 	void __iomem *base = phy->reg_base;
 
+	/*
+	 * Match stock 3.10 msm_mdss_io_8974.c:180-205 for 28nm HPM Fam-B
+	 * (MSM8976): configure CTRL_1..4 and LDO_CNTRL=0 before enabling
+	 * DCDC via CTRL_0=0x7, and leave CTRL_5 untouched in DCDC mode.
+	 */
+	if (phy->cfg == &dsi_phy_28nm_hpm_famb_cfgs) {
+		writel(0x0, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_0);
+		writel(0x1, base + REG_DSI_28nm_PHY_REGULATOR_CAL_PWR_CFG);
+		udelay(1000);
+		writel(0x9, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_1);
+		writel(0x3, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_2);
+		writel(0x0, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_3);
+		writel(0x20, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_4);
+		writel(0x00, phy->base + REG_DSI_28nm_PHY_LDO_CNTRL);
+		writel(0x7, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_0);
+		return;
+	}
+
 	writel(0x0, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_0);
 	writel(1, base + REG_DSI_28nm_PHY_REGULATOR_CAL_PWR_CFG);
 	udelay(1000);
-	writel((phy->cfg == &dsi_phy_28nm_hpm_famb_cfgs) ? 0x7 : 0x0,
-	       base + REG_DSI_28nm_PHY_REGULATOR_CTRL_5);
+	writel(0x0, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_5);
 	writel(0, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_3);
 	writel(0x3, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_2);
 	writel(0x9, base + REG_DSI_28nm_PHY_REGULATOR_CTRL_1);
@@ -934,7 +951,11 @@ static int dsi_28nm_phy_enable(struct msm_dsi_phy *phy,
 		timing->shared_timings.clk_pre_inc_by_2 = 0;
 	}
 
+	/* Match stock 3.10 msm_mdss_io_8974.c:475-478 pre-regulator PHY init */
+	if (phy->cfg == &dsi_phy_28nm_hpm_famb_cfgs)
+		writel(0x5b, base + REG_DSI_28nm_PHY_CTRL_0);
 	writel(0xff, base + REG_DSI_28nm_PHY_STRENGTH_0);
+	wmb();
 
 	/*
 	 * PHY reset clears all PLL registers back to hardware defaults;
