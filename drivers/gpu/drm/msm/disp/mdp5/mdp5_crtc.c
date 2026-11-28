@@ -5,6 +5,7 @@
  * Author: Rob Clark <robdclark@gmail.com>
  */
 
+#include <linux/iopoll.h>
 #include <linux/sort.h>
 
 #include <drm/drm_atomic.h>
@@ -1377,6 +1378,64 @@ struct mdp5_pipeline *mdp5_crtc_get_pipeline(struct drm_crtc *crtc)
 	mdp5_cstate = to_mdp5_crtc_state(crtc->state);
 
 	return &mdp5_cstate->pipeline;
+}
+
+void msm_mdp5_wait_cmd_mode_safe(struct drm_device *dev)
+{
+	struct msm_drm_private *priv;
+	struct drm_crtc *crtc;
+
+	if (!dev || !dev->dev_private)
+		return;
+
+	priv = dev->dev_private;
+	if (!priv->kms)
+		return;
+
+	drm_for_each_crtc(crtc, dev) {
+		struct mdp5_crtc *mdp5_crtc = to_mdp5_crtc(crtc);
+		struct mdp5_crtc_state *mdp5_cstate;
+		struct mdp5_kms *mdp5_kms;
+		int pp;
+		u32 start_pos, safe_line, line, val;
+
+		if (!mdp5_crtc->enabled || !crtc->state)
+			continue;
+
+		mdp5_cstate = to_mdp5_crtc_state(crtc->state);
+		if (!mdp5_cstate->cmd_mode || !mdp5_cstate->pipeline.mixer)
+			continue;
+
+		/* Wait for any in-flight command-mode frame transfer to complete */
+		if (mdp5_crtc->pp_pending)
+			wait_for_completion_timeout(&mdp5_crtc->pp_completion,
+						    msecs_to_jiffies(40));
+
+		mdp5_kms = get_kms(crtc);
+		if (!pm_runtime_active(&mdp5_kms->pdev->dev))
+			continue;
+
+		pp = mdp5_cstate->pipeline.mixer->pp;
+		if (!mdp5_read(mdp5_kms, REG_MDP5_PP_TEAR_CHECK_EN(pp)))
+			continue;
+
+		/*
+		 * Match stock 3.10 mdss_mdp_intf_cmd.c:474-477: if the tearcheck
+		 * line counter is right at the TE kickoff boundary, wait until
+		 * it passes start_pos + sync_threshold_start (4 lines) before
+		 * issuing a runtime DSI DMA transfer.
+		 */
+		start_pos = crtc->state->adjusted_mode.vdisplay;
+		safe_line = start_pos + 4;
+		line = mdp5_read(mdp5_kms, REG_MDP5_PP_INT_COUNT_VAL(pp)) & 0xffff;
+		if (start_pos > 4 && line >= start_pos - 4 && line <= safe_line) {
+			readl_poll_timeout(mdp5_kms->mmio + REG_MDP5_PP_INT_COUNT_VAL(pp),
+					   val,
+					   (val & 0xffff) > safe_line ||
+					   (val & 0xffff) < start_pos - 4,
+					   10, 3000);
+		}
+	}
 }
 
 void mdp5_crtc_wait_for_commit_done(struct drm_crtc *crtc)

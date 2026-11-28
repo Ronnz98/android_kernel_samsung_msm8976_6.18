@@ -61,6 +61,7 @@ static void unlock_crtcs(struct msm_kms *kms, unsigned int crtc_mask)
 
 static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
 {
+	struct msm_drm_private *priv = kms->dev->dev_private;
 	unsigned crtc_mask = BIT(crtc_idx);
 
 	trace_msm_atomic_async_commit_start(crtc_mask);
@@ -78,6 +79,8 @@ static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
 
 	vblank_get(kms, crtc_mask);
 
+	mutex_lock(&priv->cmd_tx_lock);
+
 	/*
 	 * Flush hardware updates:
 	 */
@@ -90,6 +93,8 @@ static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
 	trace_msm_atomic_wait_flush_start(crtc_mask);
 	kms->funcs->wait_flush(kms, crtc_mask);
 	trace_msm_atomic_wait_flush_finish(crtc_mask);
+
+	mutex_unlock(&priv->cmd_tx_lock);
 
 	vblank_put(kms, crtc_mask);
 
@@ -216,8 +221,20 @@ void msm_atomic_commit_tail(struct drm_atomic_state *state)
 	struct msm_drm_private *priv = dev->dev_private;
 	struct msm_kms *kms = priv->kms;
 	struct drm_crtc *async_crtc = NULL;
+	struct drm_crtc *crtc;
+	struct drm_crtc_state *new_crtc_state;
 	unsigned crtc_mask = get_crtc_mask(state);
 	bool async = can_do_async(state, &async_crtc);
+	bool has_modeset = false;
+	bool cmd_tx_locked = false;
+	int i;
+
+	for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
+		if (drm_atomic_crtc_needs_modeset(new_crtc_state)) {
+			has_modeset = true;
+			break;
+		}
+	}
 
 	trace_msm_atomic_commit_tail_start(async, crtc_mask);
 
@@ -240,6 +257,17 @@ void msm_atomic_commit_tail(struct drm_atomic_state *state)
 	 */
 	if (kms->funcs->prepare_commit)
 		kms->funcs->prepare_commit(kms, state);
+
+	/*
+	 * Serialize active command-mode frame kickoffs (CTL_START through
+	 * PP_DONE) against runtime DSI DCS transfers (e.g. backlight updates).
+	 * Modeset commits skip this lock because panel on/off itself performs
+	 * DSI transfers under drm_atomic_helper_commit_modeset_{dis,en}ables().
+	 */
+	if (!has_modeset && crtc_mask) {
+		mutex_lock(&priv->cmd_tx_lock);
+		cmd_tx_locked = true;
+	}
 
 	/*
 	 * Push atomic updates down to hardware:
@@ -272,6 +300,9 @@ void msm_atomic_commit_tail(struct drm_atomic_state *state)
 			msm_hrtimer_queue_work(&timer->work, wakeup_time,
 					HRTIMER_MODE_ABS);
 		}
+
+		if (cmd_tx_locked)
+			mutex_unlock(&priv->cmd_tx_lock);
 
 		kms->funcs->disable_commit(kms);
 		unlock_crtcs(kms, crtc_mask);
@@ -309,6 +340,9 @@ fallback:
 	trace_msm_atomic_wait_flush_start(crtc_mask);
 	kms->funcs->wait_flush(kms, crtc_mask);
 	trace_msm_atomic_wait_flush_finish(crtc_mask);
+
+	if (cmd_tx_locked)
+		mutex_unlock(&priv->cmd_tx_lock);
 
 	vblank_put(kms, crtc_mask);
 

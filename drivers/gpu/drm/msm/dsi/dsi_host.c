@@ -186,6 +186,7 @@ struct msm_dsi_host {
 	bool registered;
 	bool power_on;
 	bool enabled;
+	bool cmd_tx_locked;
 	int irq;
 };
 
@@ -2339,12 +2340,20 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+	struct msm_drm_private *priv = msm_host->dev ? msm_host->dev->dev_private : NULL;
 
-	/* TODO: make sure dsi_cmd_mdp is idle.
-	 * Since DSI6G v1.2.0, we can set DSI_TRIG_CTRL.BLOCK_DMA_WITHIN_FRAME
-	 * to ask H/W to wait until cmd mdp is idle. S/W wait is not needed.
-	 * How to handle the old versions? Wait for mdp cmd done?
+	/*
+	 * Serialize command-mode DCS transfers against active MDP5 frame
+	 * kickoffs (CTL_START through PP_DONE) so DSI0/DSI1 pingpong-split
+	 * burst frames cannot collide with runtime DCS DMA (e.g. brightness).
 	 */
+	msm_host->cmd_tx_locked = false;
+	if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) && priv) {
+		mutex_lock(&priv->cmd_tx_lock);
+		msm_host->cmd_tx_locked = true;
+		if (msm_host->enabled)
+			msm_mdp5_wait_cmd_mode_safe(msm_host->dev);
+	}
 
 	/*
 	 * mdss interrupt is generated in mdp core clock domain
@@ -2371,6 +2380,10 @@ int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 		if (poll_ret) {
 			cfg_hnd->ops->link_clk_disable(msm_host);
 			pm_runtime_put(&msm_host->pdev->dev);
+			if (msm_host->cmd_tx_locked) {
+				msm_host->cmd_tx_locked = false;
+				mutex_unlock(&priv->cmd_tx_lock);
+			}
 			return -EBUSY;
 		}
 	}
@@ -2399,6 +2412,7 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+	struct msm_drm_private *priv = msm_host->dev ? msm_host->dev->dev_private : NULL;
 
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_CMD_DMA_DONE, 0);
 	if ((msm_host->dma_cmd_ctrl_restore &
@@ -2423,6 +2437,11 @@ void msm_dsi_host_xfer_restore(struct mipi_dsi_host *host,
 
 	cfg_hnd->ops->link_clk_disable(msm_host);
 	pm_runtime_put(&msm_host->pdev->dev);
+
+	if (msm_host->cmd_tx_locked && priv) {
+		msm_host->cmd_tx_locked = false;
+		mutex_unlock(&priv->cmd_tx_lock);
+	}
 }
 
 int msm_dsi_host_cmd_tx(struct mipi_dsi_host *host,

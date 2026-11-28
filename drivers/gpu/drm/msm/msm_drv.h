@@ -203,6 +203,12 @@ struct msm_drm_private {
 	 */
 	ktime_t stall_reenable_time;
 
+	/*
+	 * Serialize non-modeset command-mode atomic frame kickoffs (CTL_START
+	 * through PP_DONE) against runtime DSI DCS command DMA transfers.
+	 */
+	struct mutex cmd_tx_lock;
+
 	/**
 	 * @stall_enabled:
 	 *
@@ -211,6 +217,12 @@ struct msm_drm_private {
 	 */
 	bool stall_enabled;
 };
+
+#ifdef CONFIG_DRM_MSM_MDP5
+void msm_mdp5_wait_cmd_mode_safe(struct drm_device *dev);
+#else
+static inline void msm_mdp5_wait_cmd_mode_safe(struct drm_device *dev) {}
+#endif
 
 const struct msm_format *mdp_get_format(struct msm_kms *kms, uint32_t format, uint64_t modifier);
 
