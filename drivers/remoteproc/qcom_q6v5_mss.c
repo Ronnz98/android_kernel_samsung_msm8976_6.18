@@ -1303,7 +1303,7 @@ static void q6v5_mba_reclaim(struct q6v5 *qproc)
 		q6v5proc_halt_axi_port(qproc, qproc->halt_map, qproc->halt_vq6);
 	q6v5proc_halt_axi_port(qproc, qproc->halt_map, qproc->halt_modem);
 	q6v5proc_halt_axi_port(qproc, qproc->halt_map, qproc->halt_nc);
-	if (qproc->version == MSS_MSM8996) {
+	if (qproc->version == MSS_MSM8996 || qproc->version == MSS_MSM8953) {
 		/*
 		 * To avoid high MX current during LPASS/MSS restart.
 		 */
