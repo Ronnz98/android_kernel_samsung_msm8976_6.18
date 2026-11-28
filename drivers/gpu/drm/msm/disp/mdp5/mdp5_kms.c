@@ -1074,7 +1074,13 @@ static __maybe_unused int mdp5_runtime_resume(struct device *dev)
 			clk_set_rate(mdp5_kms->core_clk, config->hw->max_clk);
 	}
 
-	return mdp5_enable(mdp5_kms);
+	{
+		int ret = mdp5_enable(mdp5_kms);
+
+		if (!ret)
+			mdp5_program_msm8976_qos(mdp5_kms);
+		return ret;
+	}
 }
 
 static const struct dev_pm_ops mdp5_pm_ops = {
