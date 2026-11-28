@@ -227,17 +227,47 @@ static int dsi_pll_28nm_clk_set_rate(struct clk_hw *hw, unsigned long rate,
 	writel(0x66, base + REG_DSI_28nm_PHY_PLL_CAL_CFG4);
 	writel(0x0d, base + REG_DSI_28nm_PHY_PLL_LKDET_CFG2);
 
-	writel(sdm_cfg1, base + REG_DSI_28nm_PHY_PLL_SDM_CFG1);
-	writel(DSI_28nm_PHY_PLL_SDM_CFG2_FREQ_SEED_7_0(sdm_cfg2),
-	       base + REG_DSI_28nm_PHY_PLL_SDM_CFG2);
-	writel(DSI_28nm_PHY_PLL_SDM_CFG3_FREQ_SEED_15_8(sdm_cfg3),
-	       base + REG_DSI_28nm_PHY_PLL_SDM_CFG3);
-	writel(0, base + REG_DSI_28nm_PHY_PLL_SDM_CFG4);
-	/* Clear any stale bootloader SSC configuration (stock 3.10 ssc_en=0) */
-	writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG0);
-	writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG1);
-	writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG2);
-	writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG3);
+	/*
+	 * Stock 3.10 msm8976-v1.1.dtsi enables down-spread SSC (30 kHz,
+	 * 5000 ppm) on mdss_dsi0_pll (28nm HPM Fam-B).
+	 */
+	if (pll_28nm->phy->cfg == &dsi_phy_28nm_hpm_famb_cfgs &&
+	    pll_28nm->phy->id == DSI_0 && frac_n_mode) {
+		u32 kdiv = DIV_ROUND_CLOSEST(VCO_REF_CLK_RATE, 1000000) - 1;
+		u32 triang_steps = DIV_ROUND_CLOSEST(VCO_REF_CLK_RATE,
+						     30000 * (kdiv + 1));
+		u64 ppm_freq = div_u64((u64)gen_vco_clk * 5000, 1000000);
+		u64 incr = div64_u64(ppm_freq * 65536,
+				     (u64)VCO_REF_CLK_RATE * 2 * triang_steps);
+		u64 spread_freq = gen_vco_clk - ppm_freq;
+		u32 ref2 = VCO_REF_CLK_RATE * 2;
+		u32 ssc_rem = 0;
+		u32 div_rf = div_u64_rem(spread_freq, ref2, &ssc_rem);
+		u32 ssc_frac = div_u64((u64)ssc_rem * 65536, ref2);
+
+		writel(DSI_28nm_PHY_PLL_SDM_CFG1_DC_OFFSET(div_rf - 1),
+		       base + REG_DSI_28nm_PHY_PLL_SDM_CFG1);
+		writel(DSI_28nm_PHY_PLL_SDM_CFG2_FREQ_SEED_7_0(ssc_frac & 0xff),
+		       base + REG_DSI_28nm_PHY_PLL_SDM_CFG2);
+		writel(DSI_28nm_PHY_PLL_SDM_CFG3_FREQ_SEED_15_8((ssc_frac >> 8) & 0xff),
+		       base + REG_DSI_28nm_PHY_PLL_SDM_CFG3);
+		writel(kdiv, base + REG_DSI_28nm_PHY_PLL_SSC_CFG0);
+		writel(incr & 0xff, base + REG_DSI_28nm_PHY_PLL_SSC_CFG1);
+		writel((incr >> 8) & 0x3, base + REG_DSI_28nm_PHY_PLL_SSC_CFG2);
+		writel(triang_steps, base + REG_DSI_28nm_PHY_PLL_SSC_CFG3);
+		writel(0, base + REG_DSI_28nm_PHY_PLL_SDM_CFG4);
+	} else {
+		writel(sdm_cfg1, base + REG_DSI_28nm_PHY_PLL_SDM_CFG1);
+		writel(DSI_28nm_PHY_PLL_SDM_CFG2_FREQ_SEED_7_0(sdm_cfg2),
+		       base + REG_DSI_28nm_PHY_PLL_SDM_CFG2);
+		writel(DSI_28nm_PHY_PLL_SDM_CFG3_FREQ_SEED_15_8(sdm_cfg3),
+		       base + REG_DSI_28nm_PHY_PLL_SDM_CFG3);
+		writel(0, base + REG_DSI_28nm_PHY_PLL_SDM_CFG4);
+		writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG0);
+		writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG1);
+		writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG2);
+		writel(0, base + REG_DSI_28nm_PHY_PLL_SSC_CFG3);
+	}
 
 	/* Add hardware recommended delay for correct PLL configuration */
 	if (pll_28nm->phy->cfg->quirks & DSI_PHY_28NM_QUIRK_PHY_LP)
@@ -311,6 +341,16 @@ static unsigned long dsi_pll_28nm_clk_recalc_rate(struct clk_hw *hw,
 
 		vco_rate = (ref_clk * (sdm_dc_off + 1)) +
 			mult_frac(ref_clk, sdm_freq_seed, BIT(16));
+		if (pll_28nm->phy->cfg == &dsi_phy_28nm_hpm_famb_cfgs) {
+			u32 ssc_steps = readl(base + REG_DSI_28nm_PHY_PLL_SSC_CFG3) & 0xff;
+
+			if (ssc_steps) {
+				u32 ssc_inc = (readl(base + REG_DSI_28nm_PHY_PLL_SSC_CFG1) & 0xff) |
+					      ((readl(base + REG_DSI_28nm_PHY_PLL_SSC_CFG2) & 0x3) << 8);
+
+				vco_rate += mult_frac(ref_clk, ssc_inc * ssc_steps, BIT(16));
+			}
+		}
 		DBG("vco rate = %lu", vco_rate);
 	}
 
