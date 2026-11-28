@@ -803,7 +803,8 @@ static const struct mdp5_cfg_hw msm8x76_config = {
 				{ .id = 1, .pp = -1, .dspp = -1,
 				  .caps = MDP_LM_CAP_WB },
 			     },
-		.nb_stages = 8,
+		/* Stock 3.10 mdss_mdp.c (MDSS_MDP_HW_REV_111): max_target_zorder = 4 */
+		.nb_stages = 5,
 		.max_width = 2560,
 		.max_height = 0xFFFF,
 	},
