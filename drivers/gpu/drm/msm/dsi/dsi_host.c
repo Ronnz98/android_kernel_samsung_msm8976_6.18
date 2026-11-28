@@ -885,8 +885,13 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 	data |= DSI_TRIG_CTRL_MDP_TRIGGER(TRIGGER_NONE);
 	data |= DSI_TRIG_CTRL_DMA_TRIGGER(TRIGGER_SW);
 	data |= DSI_TRIG_CTRL_STREAM(msm_host->channel);
+	/*
+	 * Stock 3.10 mdss_dsi_host.c:398-405 does not set
+	 * BLOCK_DMA_WITHIN_FRAME (BIT(12)) on MSM8976 (DSI v1.4.2).
+	 */
 	if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
-		(cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_2))
+	    (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_2) &&
+	    (cfg_hnd->minor != MSM_DSI_6G_VER_MINOR_V1_4_2))
 		data |= DSI_TRIG_CTRL_BLOCK_DMA_WITHIN_FRAME;
 	dsi_write(msm_host, REG_DSI_TRIG_CTRL, data);
 
