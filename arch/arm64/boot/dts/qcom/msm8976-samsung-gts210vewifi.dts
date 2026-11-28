@@ -283,6 +283,14 @@
 			no-map;
 		};
 
+		rmtfs_mem: rmtfs@8e700000 {
+			compatible = "qcom,rmtfs-mem";
+			reg = <0x0 0x8e700000 0x0 0x300000>;
+			no-map;
+
+			qcom,client-id = <1>;
+		};
+
 		/* Persistent panic/console/pmsg store matching stock/TWRP persistent_ram */
 		ramoops@40400000 {
 			compatible = "ramoops";
