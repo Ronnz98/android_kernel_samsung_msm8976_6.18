@@ -112,7 +112,7 @@ CONFIG_SEC_JACK=y
 # ----------------------------------------------------------------------
 
 # Modem/GNSS PIL ("qcom,msm8976-mss-pil" in qcom_q6v5_mss.c)
-CONFIG_QCOM_Q6V5_MSS=m
+CONFIG_QCOM_Q6V5_MSS=y
 
 # Mainline Venus V4L2 codec ("qcom,msm8976-venus" in venus/core.c)
 CONFIG_VIDEO_QCOM_VENUS=y
