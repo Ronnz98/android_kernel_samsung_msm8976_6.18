@@ -2094,6 +2094,15 @@
 			mpss {
 				memory-region = <&mpss_mem>;
 			};
+
+			smd-edge {
+				interrupts = <GIC_SPI 25 IRQ_TYPE_EDGE_RISING>;
+
+				label = "modem";
+				mboxes = <&apcs 12>;
+				qcom,smd-edge = <0>;
+				qcom,remote-pid = <1>;
+			};
 		};
 
 		lpass: remoteproc@c200000 {
