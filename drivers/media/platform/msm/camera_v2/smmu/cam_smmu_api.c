@@ -568,7 +568,26 @@ static int cam_smmu_map_buffer_and_add_to_list(int idx, int ion_fd,
 	mapping_info->attach = attach;
 	mapping_info->table = table;
 	mapping_info->paddr = sg_dma_address(table->sgl);
-	mapping_info->len = (size_t)sg_dma_len(table->sgl);
+	/*
+	 * The legacy camera blobs/drivers expect one IOVA-contiguous range.
+	 * dma-iommu maps the whole table into a single IOVA allocation but
+	 * may split it into several dma segments, so report the length of the
+	 * contiguous run instead of only the first segment.
+	 */
+	{
+		struct scatterlist *sg;
+		dma_addr_t next = mapping_info->paddr;
+		size_t total = 0;
+		unsigned int i;
+
+		for_each_sgtable_dma_sg(table, sg, i) {
+			if (sg_dma_address(sg) != next)
+				break;
+			total += sg_dma_len(sg);
+			next += sg_dma_len(sg);
+		}
+		mapping_info->len = total;
+	}
 	mapping_info->dir = dma_dir;
 	mapping_info->ref_count = 1;
 
@@ -888,6 +907,9 @@ static int cam_smmu_setup_cb(struct cam_context_bank_info *cb,
 	if (rc)
 		pr_warn("cam_smmu: failed to set 32-bit DMA mask for %s (%d)\n",
 			cb->name, rc);
+
+	/* Let dma-iommu merge scatterlist entries into large segments */
+	dma_set_max_seg_size(dev, UINT_MAX);
 
 	rc = devm_clk_bulk_get_all(dev, &cb->clks);
 	if (rc < 0) {
