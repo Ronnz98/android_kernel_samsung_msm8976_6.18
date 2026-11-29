@@ -1119,7 +1119,7 @@ static int tc350k_probe(struct i2c_client *client)
 	ret = tc350k_get_fw_version(data, true);
 	if (ret < 0)
 		dev_warn(&client->dev, "initial fw_ver read failed (%d)\n", ret);
-	else if (data->fw_name)
+	else if (data->fw_name && (!data->fw_ver || data->fw_ver == 0xff))
 		tc350k_fw_update(data, false);
 
 	input_dev = devm_input_allocate_device(&client->dev);
