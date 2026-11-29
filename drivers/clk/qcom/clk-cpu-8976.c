@@ -11,9 +11,11 @@
 #include <linux/clk-provider.h>
 #include <linux/delay.h>
 #include <linux/err.h>
+#include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 
@@ -247,6 +249,51 @@ static struct platform_driver cpucc_msm8976_driver = {
 		.of_match_table = cpucc_msm8976_match_table,
 	},
 };
+/*
+ * Switch the Cortex-A72 cluster (CPU4-7) from bootloader reset XO (19.2 MHz)
+ * to GPLL0 (800 MHz, div=1) right after SMP brings CPU4-7 online. Without this,
+ * tasks migrated onto the big cluster run ~42x slower until cpucc probes.
+ */
+static int __init cpucc_msm8976_a72_early_init(void)
+{
+	struct device_node *np;
+	void __iomem *base;
+	u32 val;
+	int count;
+
+	np = of_find_compatible_node(NULL, NULL, "qcom,msm8976-cpucc");
+	if (!np)
+		return 0;
+
+	base = of_iomap(np, CPUCC_A72);
+	of_node_put(np);
+	if (!base)
+		return -ENOMEM;
+
+	val = readl(base + CPUCC_CFG_RCGR);
+	val &= ~(GENMASK(10, 8) | GENMASK(4, 0));
+	val |= (SRC_GPLL0 << 8) | 1;
+	writel(val, base + CPUCC_CFG_RCGR);
+
+	val = readl(base + CPUCC_CMD_RCGR) | CPUCC_CMD_RCGR_UPDATE;
+	writel(val, base + CPUCC_CMD_RCGR);
+
+	for (count = 500; count > 0; count--) {
+		if (!(readl(base + CPUCC_CMD_RCGR) & CPUCC_CMD_RCGR_UPDATE))
+			break;
+		udelay(1);
+	}
+	if (!count)
+		pr_err("qcom-msm8976-cpucc: early a72mux RCG did not update\n");
+	else
+		writel(readl(base + CPUCC_CBCR) | CPUCC_CBCR_EN,
+		       base + CPUCC_CBCR);
+
+	iounmap(base);
+	return 0;
+}
+core_initcall(cpucc_msm8976_a72_early_init);
+
 module_platform_driver(cpucc_msm8976_driver);
 
 MODULE_DESCRIPTION("Qualcomm MSM8956/MSM8976 CPU clock controller driver");
