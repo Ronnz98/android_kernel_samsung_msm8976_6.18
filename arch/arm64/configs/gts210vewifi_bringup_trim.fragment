@@ -153,8 +153,8 @@ CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
 # CONFIG_KASAN is not set
 # CONFIG_KCSAN is not set
 # CONFIG_KFENCE is not set
-# CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE is not set
-CONFIG_CC_OPTIMIZE_FOR_SIZE=y
+CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+# CONFIG_CC_OPTIMIZE_FOR_SIZE is not set
 
 # ARMv8.2+ features not present on Cortex-A53/A72 (ARMv8.0-A)
 # CONFIG_ARM64_PTR_AUTH is not set
