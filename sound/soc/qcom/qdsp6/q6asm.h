@@ -89,6 +89,13 @@ struct q6asm_ape_cfg {
 	u32 seek_table_present;
 };
 
+struct q6asm_aac_cfg {
+	u16 format;
+	u16 aot;
+	u16 ch_cfg;
+	u32 sample_rate;
+};
+
 typedef void (*q6asm_cb) (uint32_t opcode, uint32_t token,
 			  void *payload, void *priv);
 struct audio_client;
@@ -134,6 +141,9 @@ int q6asm_stream_media_format_block_alac(struct audio_client *ac,
 int q6asm_stream_media_format_block_ape(struct audio_client *ac,
 					uint32_t stream_id,
 					struct q6asm_ape_cfg *cfg);
+int q6asm_stream_media_format_block_aac(struct audio_client *ac,
+					uint32_t stream_id,
+					struct q6asm_aac_cfg *cfg);
 int q6asm_run(struct audio_client *ac, uint32_t stream_id, uint32_t flags,
 	      uint32_t msw_ts, uint32_t lsw_ts);
 int q6asm_run_nowait(struct audio_client *ac, uint32_t stream_id,

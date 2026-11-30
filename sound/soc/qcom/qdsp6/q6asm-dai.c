@@ -735,6 +735,7 @@ static int __q6asm_dai_compr_set_codec_params(struct snd_soc_component *componen
 	struct q6asm_wma_cfg wma_cfg;
 	struct q6asm_alac_cfg alac_cfg;
 	struct q6asm_ape_cfg ape_cfg;
+	struct q6asm_aac_cfg aac_cfg;
 	unsigned int wma_v9 = 0;
 	struct device *dev = component->dev;
 	int ret;
@@ -891,6 +892,38 @@ static int __q6asm_dai_compr_set_codec_params(struct snd_soc_component *componen
 							  &ape_cfg);
 		if (ret < 0) {
 			dev_err(dev, "APE CMD Format block failed:%d\n", ret);
+			return -EIO;
+		}
+		break;
+
+	case SND_AUDIOCODEC_AAC:
+		memset(&aac_cfg, 0x0, sizeof(aac_cfg));
+		/* Use eAAC+ AOT (29), backward-compatible with LC and SBR */
+		aac_cfg.aot = 0x1D;
+		switch (codec->format) {
+		case SND_AUDIOSTREAMFORMAT_MP2ADTS:
+		case SND_AUDIOSTREAMFORMAT_MP4ADTS:
+			aac_cfg.format = 0x00; /* ADTS */
+			break;
+		case SND_AUDIOSTREAMFORMAT_MP4LOAS:
+		case SND_AUDIOSTREAMFORMAT_MP4LATM:
+			aac_cfg.format = 0x01; /* LOAS */
+			break;
+		case SND_AUDIOSTREAMFORMAT_ADIF:
+			aac_cfg.format = 0x02; /* ADIF */
+			break;
+		default:
+			aac_cfg.format = 0x03; /* RAW */
+			break;
+		}
+		aac_cfg.ch_cfg = codec->ch_in;
+		aac_cfg.sample_rate = codec->sample_rate;
+
+		ret = q6asm_stream_media_format_block_aac(prtd->audio_client,
+							  stream_id,
+							  &aac_cfg);
+		if (ret < 0) {
+			dev_err(dev, "AAC CMD Format block failed:%d\n", ret);
 			return -EIO;
 		}
 		break;
@@ -1222,12 +1255,13 @@ static int q6asm_dai_compr_get_caps(struct snd_soc_component *component,
 	caps->max_fragment_size = COMPR_PLAYBACK_MAX_FRAGMENT_SIZE;
 	caps->min_fragments = COMPR_PLAYBACK_MIN_NUM_FRAGMENTS;
 	caps->max_fragments = COMPR_PLAYBACK_MAX_NUM_FRAGMENTS;
-	caps->num_codecs = 5;
+	caps->num_codecs = 6;
 	caps->codecs[0] = SND_AUDIOCODEC_MP3;
 	caps->codecs[1] = SND_AUDIOCODEC_FLAC;
 	caps->codecs[2] = SND_AUDIOCODEC_WMA;
 	caps->codecs[3] = SND_AUDIOCODEC_ALAC;
 	caps->codecs[4] = SND_AUDIOCODEC_APE;
+	caps->codecs[5] = SND_AUDIOCODEC_AAC;
 
 	return 0;
 }
@@ -1238,6 +1272,7 @@ static int q6asm_dai_compr_get_codec_caps(struct snd_soc_component *component,
 {
 	switch (codec->codec) {
 	case SND_AUDIOCODEC_MP3:
+	case SND_AUDIOCODEC_AAC:
 		*codec = q6asm_compr_caps;
 		break;
 	default:
