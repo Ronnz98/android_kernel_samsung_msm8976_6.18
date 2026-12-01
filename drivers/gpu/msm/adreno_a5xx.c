@@ -1299,6 +1299,7 @@ static int a5xx_start(struct adreno_device *adreno_dev)
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	const struct adreno_a5xx_core *a5xx_core = to_a5xx_core(adreno_dev);
 	unsigned int bit;
+	u32 addr_mode = adreno_support_64bit(adreno_dev) ? 0x1 : 0x0;
 	int ret;
 
 	ret = kgsl_mmu_start(device);
@@ -1316,19 +1317,19 @@ static int a5xx_start(struct adreno_device *adreno_dev)
 			KGSL_PERFCOUNTER_GROUP_GPMU_PWR, 27,
 			&adreno_dev->lm_threshold_count, NULL);
 
-	/* Enable 64 bit addressing */
-	kgsl_regwrite(device, A5XX_CP_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_VSC_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_GRAS_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_RB_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_PC_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_HLSQ_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_VFD_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_VPC_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_UCHE_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_SP_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_TPL1_ADDR_MODE_CNTL, 0x1);
-	kgsl_regwrite(device, A5XX_RBBM_SECVID_TSB_ADDR_MODE_CNTL, 0x1);
+	/* Match GPU addressing mode to adreno_support_64bit() (32-bit on A510) */
+	kgsl_regwrite(device, A5XX_CP_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_VSC_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_GRAS_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_RB_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_PC_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_HLSQ_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_VFD_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_VPC_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_UCHE_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_SP_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_TPL1_ADDR_MODE_CNTL, addr_mode);
+	kgsl_regwrite(device, A5XX_RBBM_SECVID_TSB_ADDR_MODE_CNTL, addr_mode);
 
 	_setup_throttling_counters(adreno_dev);
 
@@ -1501,6 +1502,13 @@ static int a5xx_start(struct adreno_device *adreno_dev)
 		/* if not in ISDB mode enable ME/PFP split notification */
 		kgsl_regwrite(device, A5XX_RBBM_AHB_CNTL1, 0xA6FFFFFF);
 	}
+
+	/*
+	 * Prevent CCU from sending premature context_done to UCHE/CP on A510
+	 * (bit[11] = 0 enables the HW fix; default is 1).
+	 */
+	if (adreno_is_a510(adreno_dev))
+		kgsl_regrmw(device, A5XX_RB_DBG_ECO_CNT, (1 << 11), 0);
 
 	kgsl_regwrite(device, A5XX_RBBM_AHB_CNTL2, 0x0000003F);
 	bit = adreno_dev->highest_bank_bit ?
@@ -1796,9 +1804,10 @@ static int a5xx_send_me_init(struct adreno_device *adreno_dev,
 	unsigned int *cmds;
 	int i = 0, ret;
 
-	if (adreno_is_a510(adreno_dev)) {
+	if (adreno_is_a510(adreno_dev) &&
+			adreno_compare_pm4_version(adreno_dev, 0x5FF066) < 0) {
 		/*
-		 * Match stock MSM8976 a530_pm4.fw CP_ME_INIT packet exactly:
+		 * Match stock MSM8976 a530_pm4.fw (< 0x5FF066) CP_ME_INIT packet:
 		 * 7 payload dwords, mask 0x0f (no UCODE_WORKAROUND_MASK),
 		 * with the 2 drawcall filter dwords explicitly zeroed so no
 		 * 0xaaaaaaaa poison words are left inside the packet.

@@ -302,6 +302,7 @@ static const struct adreno_a5xx_core adreno_gpu_core_a505 = {
 	.hwcg_count = ARRAY_SIZE(a50x_hwcg_regs),
 	.vbif = a530_vbif_regs,
 	.vbif_count = ARRAY_SIZE(a530_vbif_regs),
+	.highest_bank_bit = 14,
 };
 
 static const struct adreno_a5xx_core adreno_gpu_core_a506 = {
@@ -401,6 +402,7 @@ static const struct adreno_a5xx_core adreno_gpu_core_a510 = {
 	.hwcg_count = ARRAY_SIZE(a510_hwcg_regs),
 	.vbif = a530_vbif_regs,
 	.vbif_count = ARRAY_SIZE(a530_vbif_regs),
+	.highest_bank_bit = 14,
 };
 
 DEFINE_DEPRECATED_CORE(a540v1, ADRENO_REV_A540, 5, 4, 0, 0);
