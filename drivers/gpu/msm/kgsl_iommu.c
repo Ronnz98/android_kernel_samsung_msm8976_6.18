@@ -10,6 +10,7 @@
 #include <linux/iopoll.h>
 #include <linux/of_device.h>
 #include <linux/of_platform.h>
+#include <linux/pm_runtime.h>
 #include <linux/scatterlist.h>
 #include <linux/qcom-iommu-util.h>
 #include <linux/qcom-io-pgtable.h>
@@ -1506,6 +1507,9 @@ static void kgsl_iommu_detach_context(struct kgsl_iommu_context *context)
 	if (!context->domain)
 		return;
 
+	if (pm_runtime_enabled(&context->pdev->dev))
+		pm_runtime_disable(&context->pdev->dev);
+
 	iommu_detach_device(context->domain, &context->pdev->dev);
 	iommu_domain_free(context->domain);
 
@@ -2265,15 +2269,15 @@ static int iommu_probe_user_context(struct kgsl_device *device,
 
 	/*
 	 * It is problematic if smmu driver does system suspend before consumer
-	 * device (gpu). So smmu driver creates a device_link to act as a
-	 * supplier which in turn will ensure correct order during system
-	 * suspend. In kgsl, since we don't initialize iommu on the gpu device,
-	 * we should create a device_link between kgsl iommu device and gpu
-	 * device to maintain a correct suspend order between smmu device and
-	 * gpu device.
+	 * device (gpu), or runtime-suspends while the gpu is active (causing
+	 * qcom_iommu_unmap() to invoke qcom_scm_restore_sec_cfg() mid-flight).
+	 * Enable runtime PM on the user context bank device and propagate
+	 * runtime PM via DL_FLAG_PM_RUNTIME so gpu_iommu stays active whenever
+	 * the GPU is powered on.
 	 */
+	pm_runtime_enable(&iommu->user_context.pdev->dev);
 	if (!device_link_add(&device->pdev->dev, &iommu->user_context.pdev->dev,
-			DL_FLAG_AUTOREMOVE_CONSUMER))
+			DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER))
 		dev_err(&iommu->user_context.pdev->dev,
 				"Unable to create device link to gpu device\n");
 
