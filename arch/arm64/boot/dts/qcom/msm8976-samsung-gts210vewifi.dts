@@ -669,6 +669,7 @@
 &sdhc_3 {
 	bus-width = <4>;
 	non-removable;
+	keep-power-in-suspend;
 	mmc-pwrseq = <&wlan_pwrseq>;
 	vmmc-supply = <&vreg_wlan_3p3>;
 	vqmmc-supply = <&pm8950_l5>;
