@@ -2149,6 +2149,15 @@ static int ath10k_sdio_pm_suspend(struct device *device)
 	mmc_pm_flag_t pm_flag, pm_caps;
 	int ret;
 
+	/*
+	 * Stop the inactivity sleep timer and drain any pending async SDIO
+	 * writes before the SDHCI host suspends and gates its clocks.
+	 */
+	timer_delete_sync(&ar_sdio->sleep_timer);
+	flush_workqueue(ar_sdio->workqueue);
+	timer_delete_sync(&ar_sdio->sleep_timer);
+	cancel_work_sync(&ar_sdio->wr_async_work);
+
 	if (!device_may_wakeup(ar->dev))
 		return 0;
 
