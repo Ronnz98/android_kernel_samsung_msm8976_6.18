@@ -1740,6 +1740,9 @@ static int yas5xx_probe(struct i2c_client *i2c)
 	if (ret)
 		goto assert_reset;
 
+	if (ci->devid == YAS539_DEVICE_ID)
+		id_check &= 0x7f;
+
 	if (id_check != ci->devid) {
 		ret = dev_err_probe(dev, -ENODEV,
 				    "device ID %02x doesn't match %s\n",
