@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Input, sensor and haptic device tree overlay for Samsung Galaxy Tab S2
+ * 9.7 Wi-Fi (SM-T813, gts210vewifi, MSM8976).
+ *
+ * Hardware facts taken from stock 3.10 DTS:
+ *  - msm8976-sec-gts210vewifi-eur-r04.dtsi
+ *  - msm8976-sec-pinctrl-gts210vewifi-eur-r04.dtsi
+ *  - msm8976-sec-gts2ve-eur-fingerprint-sensor_00.dtsi
+ */
+
+/ {
+	/*
+	 * Coreriver TC350K touchkey bus (bit-banged on GPIO 6/7 as in stock).
+	 */
+	i2c-touchkey {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		touchkey@20 {
+			compatible = "coreriver,tc350k-keypad";
+			reg = <0x20>;
+
+			interrupts-extended = <&tlmm 131 IRQ_TYPE_EDGE_FALLING>;
+			enable-gpios = <&tlmm 106 GPIO_ACTIVE_HIGH>;
+
+			coreriver,fw_name = "coreriver/tc350k_gts28.fw";
+			coreriver,sensing_ch_num = <4>;
+			coreriver,tsk_ic_num = <1>;
+			coreriver,use_bitmap = <1>;
+			coreriver,i2c_gpio;
+
+			pinctrl-names = "touchkey_active", "touchkey_suspend";
+			pinctrl-0 = <&touchkey_i2c_active>,
+				    <&touchkey_int_active>,
+				    <&touchkey_en_default>;
+			pinctrl-1 = <&touchkey_i2c_suspend>,
+				    <&touchkey_int_suspend>;
+		};
+	};
+
+	/*
+	 * Lite-On CS5032 ambient light sensor bus (bit-banged on GPIO 141/139).
+	 */
+	i2c-light {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 141 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 139 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&light_i2c_default>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		light-sensor@1c {
+			compatible = "liteon,cs5032", "cs5032";
+			reg = <0x1c>;
+			vdd-supply = <&pm8950_l10>;
+		};
+	};
+
+	/*
+	 * Validity/Synaptics VFS7xxx fingerprint sensor (TrustZone SPI mode).
+	 *
+	 * BLSP1 QUP4 (0x078b8000) is owned by TrustZone, so &blsp1_i2c4 stays
+	 * disabled and Linux never touches QUP4 MMIO. This node manages the
+	 * sensor LDO, sleep/reset, DRDY IRQ, SPI4 pinmux, and BLSP1 QUP4 SPI
+	 * clocks via /dev/vfsspi.
+	 */
+	vfsspi {
+		compatible = "vfsspi,vfs7xxx";
+
+		clocks = <&gcc GCC_BLSP1_AHB_CLK>,
+			 <&gcc GCC_BLSP1_QUP4_SPI_APPS_CLK>;
+		clock-names = "iface_clk", "core_clk";
+
+		sleep-gpios = <&tlmm 128 GPIO_ACTIVE_HIGH>;
+		drdy-gpios = <&tlmm 112 GPIO_ACTIVE_HIGH>;
+		ldo-gpios = <&tlmm 122 GPIO_ACTIVE_HIGH>;
+
+		vfsspi-orient = <0>;
+		vfsspi-ldocontrol = <1>;
+		vfsspi-min_cpufeq_limit = <1804800>;
+
+		pinctrl-names = "default", "sleep", "idle";
+		pinctrl-0 = <&vfsspi_drdypin_active>,
+			    <&vfsspi_ldopin>,
+			    <&vfsspi_sleeppin>;
+		pinctrl-1 = <&vfsspi_drdypin_suspend>,
+			    <&vfsspi_ldopin>,
+			    <&vfsspi_sleeppin>;
+		pinctrl-2 = <&vfsspi_drdypin_active>,
+			    <&vfsspi_ldopin>,
+			    <&vfsspi_sleeppin>;
+	};
+
+	/*
+	 * Samsung ISA1000 haptic vibrator driven by GCC_CAMSS_GP0 (0x01854000)
+	 * on GPIO 31 (camss_gp0) with enable GPIO 33.
+	 *
+	 * Note: PMI8950 is absent on gts210vewifi (stock DT deletes
+	 * qcom,pmi8950@2 and qcom,pmi8950@3), so this is the sole board motor.
+	 */
+	samsung-vibrator {
+		compatible = "samsung_vib";
+
+		vib-en-gpios = <&tlmm 33 GPIO_ACTIVE_HIGH>;
+		vib-pwm-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+
+		samsung,gp_clk = <0x01854000>;
+		samsung,chip_model = <2>;
+		samsung,m_default = <3>;
+		samsung,n_default = <137>;
+		samsung,motor_strength = <96>;
+
+		pinctrl-names = "tlmm_motor_active", "tlmm_motor_suspend";
+		pinctrl-0 = <&motor_pwm_active>, <&motor_en_active>;
+		pinctrl-1 = <&motor_pwm_suspend>, <&motor_en_suspend>;
+	};
+};
+
+/*
+ * Stock drivers/input/keyboard/hall_ic.c reports SW_LID = !gpio_get_value(115):
+ * the hall sensor pulls GPIO 115 low when the flip cover magnet is closed.
+ */
+&{/gpio-keys/event-hall-sensor} {
+	gpios = <&tlmm 115 GPIO_ACTIVE_LOW>;
+};
+
+&tlmm {
+	touchkey_i2c_active: touchkey-i2c-active-state {
+		pins = "gpio6", "gpio7";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
+	touchkey_i2c_suspend: touchkey-i2c-suspend-state {
+		pins = "gpio6", "gpio7";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	touchkey_int_active: touchkey-int-active-state {
+		pins = "gpio131";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
+	touchkey_int_suspend: touchkey-int-suspend-state {
+		pins = "gpio131";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	touchkey_en_default: touchkey-en-default-state {
+		pins = "gpio106";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	light_i2c_default: light-i2c-default-state {
+		pins = "gpio139", "gpio141";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
+	spi4_default: spi4-default-state {
+		pins = "gpio12", "gpio13", "gpio14", "gpio15";
+		function = "blsp_spi4";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	vfsspi_drdypin_active: vfsspi-drdypin-active-state {
+		pins = "gpio112";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	vfsspi_drdypin_suspend: vfsspi-drdypin-suspend-state {
+		pins = "gpio112";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	vfsspi_ldopin: vfsspi-ldopin-state {
+		pins = "gpio122";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	vfsspi_sleeppin: vfsspi-sleeppin-state {
+		pins = "gpio128";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	motor_en_active: motor-en-active-state {
+		pins = "gpio33";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+
+	motor_en_suspend: motor-en-suspend-state {
+		pins = "gpio33";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-low;
+	};
+
+	motor_pwm_active: motor-pwm-active-state {
+		pins = "gpio31";
+		function = "camss_gp0";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	motor_pwm_suspend: motor-pwm-suspend-state {
+		pins = "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+};
