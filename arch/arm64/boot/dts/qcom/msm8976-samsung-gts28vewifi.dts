@@ -66,10 +66,10 @@
 		 */
 		framebuffer0: framebuffer@a8000000 {
 			compatible = "simple-framebuffer";
-			reg = <0x0 0xa8000000 0x0 (2048 * 1536 * 3)>;
-			width = <2048>;
-			height = <1536>;
-			stride = <(2048 * 3)>;
+			reg = <0x0 0xa8000000 0x0 (1536 * 2048 * 3)>;
+			width = <1536>;
+			height = <2048>;
+			stride = <(1536 * 3)>;
 			format = "r8g8b8";
 
 			power-domains = <&gcc MDSS_GDSC>;
