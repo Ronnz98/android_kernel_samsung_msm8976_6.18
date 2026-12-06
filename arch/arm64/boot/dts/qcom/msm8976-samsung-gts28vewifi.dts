@@ -939,10 +939,10 @@
 	clock-frequency = <19200000>;
 };
 
-#include "msm8976-samsung-gts210vewifi-pmic.dtsi"
+#include "msm8976-samsung-gts28vewifi-pmic.dtsi"
 #include "msm8976-samsung-gts28vewifi-power.dtsi"
-#include "msm8976-samsung-gts210vewifi-input.dtsi"
+#include "msm8976-samsung-gts28vewifi-input.dtsi"
 #include "msm8976-samsung-gts28vewifi-display.dtsi"
-#include "msm8976-samsung-gts210vewifi-camera.dtsi"
-#include "msm8976-samsung-gts210vewifi-audio.dtsi"
+#include "msm8976-samsung-gts28vewifi-camera.dtsi"
+#include "msm8976-samsung-gts28vewifi-audio.dtsi"
 
