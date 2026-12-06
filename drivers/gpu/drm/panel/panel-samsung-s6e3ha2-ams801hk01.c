@@ -143,16 +143,26 @@ static int ana38401_apply_brightness(struct ana38401_panel *ctx,
 {
 	struct mipi_dsi_device *dsi = ctx->dsi[0];
 	const struct ana38401_bl_entry *e;
+	u8 aid_cmd[3];
+	u8 elvss_cmd[3];
 
 	if (!force && (int)idx == ctx->last_bl_idx)
 		return 0;
 
 	e = &ana38401_bl_table[idx];
+	aid_cmd[0] = 0xB2;
+	aid_cmd[1] = e->aid_hi;
+	aid_cmd[2] = e->aid_lo;
+
+	elvss_cmd[0] = 0xB6;
+	elvss_cmd[1] = e->elvss_ctrl;
+	elvss_cmd[2] = e->elvss;
+
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
 	ana38401_dcs_long(dsi, 0xF0, 0x5A, 0x5A);
-	ana38401_dcs_long(dsi, 0xB2, e->aid_hi, e->aid_lo);
-	ana38401_dcs_long(dsi, 0xB6, e->elvss_ctrl, e->elvss);
+	ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE, aid_cmd, sizeof(aid_cmd));
+	ana38401_dsi_write_type(dsi, MIPI_DSI_DCS_LONG_WRITE, elvss_cmd, sizeof(elvss_cmd));
 	ana38401_dcs_long(dsi, 0xF7, 0x03);
 	usleep_range(100, 200);
 	ana38401_dcs_long(dsi, 0xF7, 0x00);
@@ -161,7 +171,6 @@ static int ana38401_apply_brightness(struct ana38401_panel *ctx,
 	ctx->last_bl_idx = idx;
 	return 0;
 }
-
 
 static int ana38401_on(struct ana38401_panel *ctx)
 {
