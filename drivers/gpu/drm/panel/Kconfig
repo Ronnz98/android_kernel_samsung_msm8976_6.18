@@ -17,6 +17,16 @@ config DRM_PANEL_ABT_Y030XX067A
 	  Y030XX067A 320x480 3.0" panel as found in the YLM RG-280M, RG-300
 	  and RG-99 handheld gaming consoles.
 
+config DRM_PANEL_SAMSUNG_S6E3HA2_AMS801HK01
+	tristate "Samsung AMS801HK01 / S6E3HA2 QXGA dual-DSI AMOLED panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for the Samsung
+	  AMS801HK01 / S6E3HA2 1536x2048 dual-DSI AMOLED command-mode
+	  panel used in the Samsung Galaxy Tab S2 8.0 (SM-T713).
+
 config DRM_PANEL_ARM_VERSATILE
 	tristate "ARM Versatile panel driver"
 	depends on OF
