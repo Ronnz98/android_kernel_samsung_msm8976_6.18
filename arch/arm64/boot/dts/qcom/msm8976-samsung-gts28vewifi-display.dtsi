@@ -45,7 +45,6 @@
 	display_panel: panel@0 {
 		compatible = "samsung,s6e3ha2-ams801hk01";
 		reg = <0>;
-		rotation = <270>;
 
 		vdd-supply = <&pm8950_l17>;
 		vddio-supply = <&pm8950_l6>;
