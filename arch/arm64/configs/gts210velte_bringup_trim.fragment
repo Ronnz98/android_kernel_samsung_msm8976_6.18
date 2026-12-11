@@ -1,0 +1,170 @@
+# Size and ARMv8.0-A bringup trim fragment for SM-T813 (gts210vewifi, MSM8976).
+# Samsung MSM8976 LK loads the 64-bit Image at 0x20080000 with a hard
+# uncompressed Image limit of 31,424,512 bytes. Trim unused GKI bloat so
+# uncompressed Image fits comfortably under the limit even with -O2.
+
+# Unused ARM64 SoC families
+# CONFIG_ARCH_SUNXI is not set
+# CONFIG_ARCH_HISI is not set
+# CONFIG_ARCH_TEGRA is not set
+
+# Unused buses, hypervisors, firmware protocols (QHEE owns EL2; no PCIe/SCSI/UEFI/SCMI)
+# CONFIG_VIRTUALIZATION is not set
+# CONFIG_KVM is not set
+# CONFIG_GUNYAH is not set
+# CONFIG_VIRTIO_MENU is not set
+# CONFIG_VIRTIO is not set
+# CONFIG_PCI is not set
+# CONFIG_SCSI is not set
+# CONFIG_EFI is not set
+# CONFIG_ARM_SCMI_PROTOCOL is not set
+
+# Heavy binary-size/runtime overhead not supported or not needed on ARMv8.0-A
+# CONFIG_DEBUG_INFO_BTF is not set
+# CONFIG_DEBUG_INFO_BTF_MODULES is not set
+# CONFIG_DEBUG_INFO is not set
+# CONFIG_DEBUG_INFO_DWARF5 is not set
+# CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT is not set
+CONFIG_DEBUG_INFO_NONE=y
+# CONFIG_AUTOFDO_CLANG is not set
+# CONFIG_CFI is not set
+# CONFIG_CFI_CLANG is not set
+# CONFIG_SHADOW_CALL_STACK is not set
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_ANDROID_VENDOR_HOOKS is not set
+# CONFIG_ANDROID_VENDOR_OEM_DATA is not set
+# CONFIG_HIBERNATION is not set
+# CONFIG_DAMON is not set
+# CONFIG_TRANSPARENT_HUGEPAGE is not set
+# CONFIG_HID_DEBUG is not set
+
+# Keep minimal tracing/event-tracing enabled because CONFIG_ANDROID_BINDER_IPC
+# depends on EVENT_TRACING in Linux 6.18.
+CONFIG_FTRACE=y
+CONFIG_TRACING=y
+CONFIG_EVENT_TRACING=y
+# CONFIG_FUNCTION_TRACER is not set
+# CONFIG_KPROBES is not set
+# CONFIG_KUNIT is not set
+
+# Unused filesystems and legacy DOS/Mac/CJK FAT codepages (keep cp437/iso8859-1/ascii/utf8)
+# CONFIG_F2FS_FS is not set
+# CONFIG_EROFS_FS is not set
+# CONFIG_INCREMENTAL_FS is not set
+# CONFIG_NLS_CODEPAGE_737 is not set
+# CONFIG_NLS_CODEPAGE_775 is not set
+# CONFIG_NLS_CODEPAGE_850 is not set
+# CONFIG_NLS_CODEPAGE_852 is not set
+# CONFIG_NLS_CODEPAGE_855 is not set
+# CONFIG_NLS_CODEPAGE_857 is not set
+# CONFIG_NLS_CODEPAGE_860 is not set
+# CONFIG_NLS_CODEPAGE_861 is not set
+# CONFIG_NLS_CODEPAGE_862 is not set
+# CONFIG_NLS_CODEPAGE_863 is not set
+# CONFIG_NLS_CODEPAGE_864 is not set
+# CONFIG_NLS_CODEPAGE_865 is not set
+# CONFIG_NLS_CODEPAGE_866 is not set
+# CONFIG_NLS_CODEPAGE_869 is not set
+# CONFIG_NLS_CODEPAGE_874 is not set
+# CONFIG_NLS_CODEPAGE_932 is not set
+# CONFIG_NLS_CODEPAGE_936 is not set
+# CONFIG_NLS_CODEPAGE_949 is not set
+# CONFIG_NLS_CODEPAGE_950 is not set
+# CONFIG_NLS_CODEPAGE_1250 is not set
+# CONFIG_NLS_CODEPAGE_1251 is not set
+# CONFIG_NLS_ISO8859_2 is not set
+# CONFIG_NLS_ISO8859_3 is not set
+# CONFIG_NLS_ISO8859_4 is not set
+# CONFIG_NLS_ISO8859_5 is not set
+# CONFIG_NLS_ISO8859_6 is not set
+# CONFIG_NLS_ISO8859_7 is not set
+# CONFIG_NLS_ISO8859_8 is not set
+# CONFIG_NLS_ISO8859_9 is not set
+# CONFIG_NLS_ISO8859_13 is not set
+# CONFIG_NLS_ISO8859_14 is not set
+# CONFIG_NLS_ISO8859_15 is not set
+# CONFIG_NLS_KOI8_R is not set
+# CONFIG_NLS_KOI8_U is not set
+# CONFIG_NLS_MAC_ROMAN is not set
+# CONFIG_NLS_MAC_CELTIC is not set
+# CONFIG_NLS_MAC_CENTEURO is not set
+# CONFIG_NLS_MAC_CROATIAN is not set
+# CONFIG_NLS_MAC_CYRILLIC is not set
+# CONFIG_NLS_MAC_GAELIC is not set
+# CONFIG_NLS_MAC_GREEK is not set
+# CONFIG_NLS_MAC_ICELAND is not set
+# CONFIG_NLS_MAC_INUIT is not set
+# CONFIG_NLS_MAC_ROMANIAN is not set
+# CONFIG_NLS_MAC_TURKISH is not set
+
+# Unused legacy serial/PS2, IR, HDMI CEC, RAM block devices, and ZSTD compressor
+# CONFIG_SERIAL_8250 is not set
+# CONFIG_SERIAL_AMBA_PL011 is not set
+# CONFIG_SERIAL_SAMSUNG is not set
+# CONFIG_SERIAL_QCOM_GENI is not set
+# CONFIG_SERIAL_SPRD is not set
+# CONFIG_HVC_DRIVER is not set
+# CONFIG_SERIO is not set
+# CONFIG_RC_CORE is not set
+# CONFIG_MEDIA_CEC_SUPPORT is not set
+# CONFIG_BLK_DEV_RAM is not set
+# CONFIG_ZRAM_BACKEND_ZSTD is not set
+# CONFIG_CRYPTO_ZSTD is not set
+# CONFIG_ZSTD_COMPRESS is not set
+# CONFIG_ZSTD_DECOMPRESS is not set
+
+# Unused Ethernet/PHY/devlink, Broadcom BT, and unused network protocol modules
+# CONFIG_ETHERNET is not set
+# CONFIG_PHYLIB is not set
+# CONFIG_MDIO_DEVICE is not set
+# CONFIG_NET_DEVLINK is not set
+# CONFIG_BT_BCM is not set
+# CONFIG_BT_DEBUGFS is not set
+# CONFIG_CAN is not set
+# CONFIG_IEEE802154 is not set
+# CONFIG_6LOWPAN is not set
+# CONFIG_WWAN is not set
+# CONFIG_NFC is not set
+# CONFIG_MACSEC is not set
+
+# Unused USB HCDs, Type-C, DWC3, and unused USB gadget functions (ChipIdea Micro-USB 2.0 only)
+# CONFIG_USB_XHCI_HCD is not set
+# CONFIG_USB_OHCI_HCD is not set
+# CONFIG_USB_UHCI_HCD is not set
+# CONFIG_USB_DWC3 is not set
+# CONFIG_TYPEC is not set
+# CONFIG_USB_CONFIGFS_F_UVC is not set
+# CONFIG_USB_CONFIGFS_F_UAC2 is not set
+
+# Niche HID hardware not used on SM-T813 (keeps generic, multitouch, Samsung, Apple, Logitech, Xbox/PS/Nintendo)
+# CONFIG_HID_WACOM is not set
+# CONFIG_HID_WIIMOTE is not set
+# CONFIG_HID_PICOLCD is not set
+# CONFIG_HID_ROCCAT is not set
+# CONFIG_HID_UCLOGIC is not set
+# CONFIG_HID_STEAM is not set
+
+# Android Binder IPC + BinderFS (required by servicemanager / Android 17 init)
+CONFIG_ANDROID_BINDER_IPC=y
+CONFIG_ANDROID_BINDERFS=y
+CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"
+# CONFIG_RANDOMIZE_BASE is not set
+# CONFIG_UBSAN is not set
+# CONFIG_KASAN is not set
+# CONFIG_KCSAN is not set
+# CONFIG_KFENCE is not set
+CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+# CONFIG_CC_OPTIMIZE_FOR_SIZE is not set
+
+# ARMv8.2+ features not present on Cortex-A53/A72 (ARMv8.0-A)
+# CONFIG_ARM64_PTR_AUTH is not set
+# CONFIG_ARM64_BTI is not set
+# CONFIG_ARM64_MTE is not set
+# CONFIG_ARM64_SVE is not set
+# CONFIG_ARM64_SME is not set
+
+# Keep pstore/ramoops console + pmsg built in for boot diagnostics
+CONFIG_PSTORE=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y
+CONFIG_PSTORE_RAM=y
