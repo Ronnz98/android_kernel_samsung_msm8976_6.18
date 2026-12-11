@@ -1,0 +1,947 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Samsung Galaxy Tab S2 9.7 Wi-Fi (SM-T813, gts210vewifi) device tree
+ *
+ * MSM8976 (Snapdragon 652), EUR Wi-Fi only, board revision 04.
+ * Hardware facts are taken from the stock 3.10 kernel
+ * (msm8976-sec-gts210vewifi-eur-r04.dts and its included files). The PMIC
+ * and regulator layout follows msm8976-longcheer-l9360.dts.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+#include "msm8976.dtsi"
+#include "msm8976-kgsl.dtsi"
+#include "pm8004.dtsi"
+#include "pm8950.dtsi"
+
+/ {
+	model = "Samsung Galaxy Tab S2 9.7 LTE (SM-T819)";
+	compatible = "samsung,gts210velte", "qcom,msm8976";
+	chassis-type = "tablet";
+
+	/*
+	 * The Samsung bootloader picks the DTB from the QCDT table by these
+	 * IDs. <8 1>, <8 2> and <8 4> are the board revisions 01, 02 and 04
+	 * that the stock 3.10 kernel builds. They differ in the charger and
+	 * fuel gauge, the earjack ADC zones and the mixer file, none of which
+	 * is described here.
+	 */
+	qcom,msm-id = <278 0x10001>;
+	qcom,board-id = <8 1>, <8 2>, <8 4>;
+
+	/*
+	 * Samsung MSM8976 ABOOT looks up "/memory" by exact path
+	 * (fdt_path_offset(fdt, "/memory")), not "/memory@80000000".
+	 */
+	/delete-node/ memory@80000000;
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x20000000 0x0 0x60000000>,
+		      <0x0 0x80000000 0x0 0x60000000>;
+	};
+
+	aliases {
+		mmc0 = &sdhc_1; /* SDC1 eMMC slot */
+		mmc1 = &sdhc_2; /* SDC2 SD card slot */
+		mmc2 = &sdhc_3; /* SDC3 QCA6174 SDIO */
+		serial0 = &blsp1_uart2;
+		serial1 = &blsp1_uart1;
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		bootargs = "";
+
+		/*
+		 * Splash left by the bootloader. The panel is 2048x1536
+		 * (two 1024x1536 DSI links), the touch panel is rotated 90
+		 * degrees to it. The pixel format has not been checked.
+		 */
+		framebuffer0: framebuffer@a8000000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0xa8000000 0x0 (2048 * 1536 * 3)>;
+			width = <2048>;
+			height = <1536>;
+			stride = <(2048 * 3)>;
+			format = "r8g8b8";
+
+			power-domains = <&gcc MDSS_GDSC>;
+
+			clocks = <&gcc GCC_MDSS_AHB_CLK>,
+				 <&gcc GCC_MDSS_AXI_CLK>,
+				 <&gcc GCC_MDSS_VSYNC_CLK>,
+				 <&gcc GCC_MDSS_MDP_CLK>,
+				 <&gcc GCC_MDSS_BYTE0_CLK>,
+				 <&gcc GCC_MDSS_BYTE1_CLK>,
+				 <&gcc GCC_MDSS_PCLK0_CLK>,
+				 <&gcc GCC_MDSS_PCLK1_CLK>,
+				 <&gcc GCC_MDSS_ESC0_CLK>,
+				 <&gcc GCC_MDSS_ESC1_CLK>;
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		pinctrl-0 = <&gpio_keys_default>;
+		pinctrl-names = "default";
+
+		event-hall-sensor {
+			label = "Hall Effect Sensor";
+			gpios = <&tlmm 115 GPIO_ACTIVE_HIGH>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			linux,can-disable;
+			wakeup-source;
+		};
+
+		key-home {
+			label = "Home";
+			gpios = <&tlmm 114 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_HOMEPAGE>;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&tlmm 113 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <15>;
+		};
+	};
+
+	/* Codec bus, bit-banged on gpio22/23 as on the stock kernel. */
+	i2c-codec {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 22 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 23 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+
+		pinctrl-0 = <&codec_i2c_default>;
+		pinctrl-names = "default";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		rt5659: codec@1b {
+			compatible = "realtek,rt5659";
+			reg = <0x1b>;
+
+			interrupts-extended = <&tlmm 120 IRQ_TYPE_LEVEL_HIGH>;
+			reset-gpios = <&tlmm 144 GPIO_ACTIVE_HIGH>;
+			ldo1-en-gpios = <&pm8950_gpios 7 GPIO_ACTIVE_HIGH>;
+
+			realtek,in3-differential;
+			realtek,in4-differential;
+
+			pinctrl-0 = <&codec_irq_default &codec_reset_default>;
+			pinctrl-names = "default";
+		};
+	};
+
+	/* Grip sensor bus, bit-banged on gpio54/55 as on the stock kernel. */
+	i2c-grip {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 54 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 55 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+
+		pinctrl-0 = <&grip_i2c_default>;
+		pinctrl-names = "default";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		proximity@28 {
+			compatible = "semtech,sx9310";
+			reg = <0x28>;
+			samsung,iio-name = "sx9310_grip_wifi";
+
+			vdd-supply = <&pm8950_l10>;
+			svdd-supply = <&pm8950_l6>;
+
+			interrupts-extended = <&tlmm 107 IRQ_TYPE_LEVEL_LOW>;
+			#io-channel-cells = <1>;
+
+			pinctrl-0 = <&grip_int_default>;
+			pinctrl-names = "default";
+		};
+	};
+
+	reg_ts_vdd: regulator-ts-vdd {
+		compatible = "regulator-fixed";
+		regulator-name = "tsp_vdd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+
+		gpio = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+
+		pinctrl-0 = <&ts_vdd_en_default>;
+		pinctrl-names = "default";
+	};
+
+	reg_ts_vio: regulator-ts-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "tsp_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+
+		gpio = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+
+		pinctrl-0 = <&ts_vio_en_default>;
+		pinctrl-names = "default";
+	};
+
+	/* QCA6174 supplies (stock rome_vreg1p1 and rome_vreg) */
+	vreg_wlan_1p1: regulator-wlan-1p1 {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan_1p1";
+		regulator-min-microvolt = <1100000>;
+		regulator-max-microvolt = <1100000>;
+		startup-delay-us = <4000>;
+
+		gpio = <&tlmm 8 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+
+		pinctrl-0 = <&wlan_vreg_default>;
+		pinctrl-names = "default";
+	};
+
+	/* The 1.1 V rail is made the parent only to get the power-on order. */
+	vreg_wlan_3p3: regulator-wlan-3p3 {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan_3p3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		startup-delay-us = <4000>;
+		vin-supply = <&vreg_wlan_1p1>;
+		/* Shared with QCA6174 BT PA (stock bt_vreg on GPIO 66) */
+		regulator-always-on;
+
+		gpio = <&tlmm 66 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	wlan_pwrseq: mmc-pwrseq-wlan {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
+		post-power-on-delay-ms = <10>;
+
+		pinctrl-0 = <&wlan_en_default>;
+		pinctrl-names = "default";
+	};
+
+	reserved-memory {
+		/*
+		 * The stock other_ext_mem spans 0x84700000 to 0x86800000
+		 * (qseecom plus the TrustZone side of it). msm8976.dtsi only
+		 * covers the part from 0x85b00000, so add the rest.
+		 */
+		qseecom@84700000 {
+			reg = <0x0 0x84700000 0x0 0x1400000>;
+			no-map;
+		};
+
+		other-ext@86000000 {
+			reg = <0x0 0x86000000 0x0 0x300000>;
+			no-map;
+		};
+
+		/*
+		 * Fix msm8976.dtsi overlap: stock gts210vewifi r04 has no
+		 * tz-apps@8dd00000 and disables WCNSS; lpass/reloc uses 31 MB
+		 * (0x8c200000..0x8e100000), venus uses 5 MB (0x8e100000..0x8e600000),
+		 * and LK uses 3 MB (0x8f600000..0x8f900000).
+		 */
+		/delete-node/ wcnss@8d200000;
+		/delete-node/ tz-apps@8dd00000;
+		/delete-node/ memory@8da00000;
+
+		/* Samsung persistent log region right below ramoops */
+		ss_plog@40000000 {
+			reg = <0x0 0x40000000 0x0 0x400000>;
+			no-map;
+		};
+
+		venus_mem: venus@8e100000 {
+			reg = <0x0 0x8e100000 0x0 0x500000>;
+			no-map;
+		};
+
+		mba_mem: mba@8e600000 {
+			reg = <0x0 0x8e600000 0x0 0x100000>;
+			no-map;
+		};
+
+		rmtfs_mem: rmtfs@8e700000 {
+			compatible = "qcom,rmtfs-mem";
+			reg = <0x0 0x8e700000 0x0 0x300000>;
+			no-map;
+
+			qcom,client-id = <1>;
+		};
+
+		/* Persistent panic/console/pmsg store matching stock/TWRP persistent_ram */
+		ramoops@40400000 {
+			compatible = "ramoops";
+			reg = <0x0 0x40400000 0x0 0x100000>;
+			record-size = <0x40000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x40000>;
+			pmsg-size = <0x40000>;
+		};
+
+		/*
+		 * Samsung MSM8976 ABOOT update_device_tree() looks up and
+		 * deletes these exact node names under /reserved-memory
+		 * (lk_region@0 and secdbg_region@0 on normal boot, or
+		 * klog_region@0 in upload mode) and panics if any is missing.
+		 */
+		lk_region@0 {
+			reg = <0x0 0x8f600000 0x0 0x300000>;
+			no-map;
+		};
+
+		secdbg_region@0 {
+			reg = <0x0 0xa0000000 0x0 0x800000>;
+			no-map;
+		};
+
+		klog_region@0 {
+			reg = <0x0 0xa01ff000 0x0 0x201000>;
+			no-map;
+		};
+
+		framebuffer@a8000000 {
+			reg = <0x0 0xa8000000 0x0 0x2800000>;
+			no-map;
+		};
+	};
+
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph-pwr";
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&blsp1_uart1 {
+	pinctrl-0 = <&blsp1_uart1_default>;
+	pinctrl-names = "default";
+
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,qca6174-bt";
+
+		enable-gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+		vddio-supply = <&pm8950_l5>;
+
+		pinctrl-0 = <&bt_en_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&blsp1_uart2 {
+	pinctrl-0 = <&blsp1_uart2_default>;
+	pinctrl-names = "default";
+
+	status = "okay";
+};
+
+&blsp2_i2c1 {
+	/* The stock kernel gives the sensors no supplies. */
+	status = "okay";
+
+	imu@6b {
+		compatible = "st,lsm6ds3";
+		reg = <0x6b>;
+
+		interrupts-extended = <&tlmm 142 IRQ_TYPE_EDGE_RISING>;
+		st,drdy-int-pin = <1>;
+		mount-matrix = "0", "-1", "0",
+			       "-1", "0", "0",
+			       "0", "0", "-1";
+
+		pinctrl-0 = <&lsm6ds3_int_default>;
+		pinctrl-names = "default";
+	};
+
+	magnetometer@2e {
+		compatible = "yamaha,yas539";
+		reg = <0x2e>;
+		samsung,iio-name = "yas_magnetometer";
+		mount-matrix = "0", "-1", "0",
+			       "1", "0", "0",
+			       "0", "0", "1";
+		vdd-supply = <&pm8950_l10>;
+		iovdd-supply = <&pm8950_l6>;
+	};
+};
+
+&blsp2_i2c3 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	touchscreen@20 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x20>;
+
+		interrupts-extended = <&tlmm 65 IRQ_TYPE_LEVEL_LOW>;
+
+		pinctrl-0 = <&ts_int_default>;
+		pinctrl-names = "default";
+
+		vdd-supply = <&reg_ts_vdd>;
+		vio-supply = <&reg_ts_vio>;
+
+		syna,startup-delay-ms = <150>;
+		syna,reset-delay-ms = <150>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		rmi4-f01@1 {
+			reg = <0x1>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f12@12 {
+			reg = <0x12>;
+			syna,sensor-type = <1>;
+		};
+	};
+};
+
+&cpu0 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu1 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu2 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu3 {
+	cpu-supply = <&pm8950_spmi_s5>;
+};
+
+&cpu4 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&cpu5 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&cpu6 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&cpu7 {
+	cpu-supply = <&pm8004_s2>;
+};
+
+&gcc {
+	vdd_gfx-supply = <&pm8004_s5>;
+};
+
+&otg {
+	dr_mode = "peripheral";
+
+	status = "okay";
+};
+
+&pm8004_spmi_regulators {
+	vdd_s2-supply = <&vph_pwr>;
+	vdd_s5-supply = <&vph_pwr>;
+
+	/* Cluster 1 supply */
+	pm8004_s2: s2 {
+		/* Same 0.95 V floor as l9360, until CPR for this SoC is done */
+		regulator-min-microvolt = <950000>;
+		regulator-max-microvolt = <1165000>;
+		regulator-name = "vdd_apc1";
+		/* Set always on until the CPU PLL is done */
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	pm8004_s5: s5 {
+		regulator-min-microvolt = <950000>;
+		regulator-max-microvolt = <1165000>;
+		regulator-enable-ramp-delay = <500>;
+		regulator-name = "vdd_gfx";
+	};
+};
+
+/* Volume down; the power key is the PM8950 pwrkey */
+&pm8950_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+&pm8950_spmi_regulators {
+	vdd_s5-supply = <&vph_pwr>;
+
+	/* Cluster 0 supply */
+	pm8950_spmi_s5: s5 {
+		/* Same 0.95 V floor as l9360, until CPR for this SoC is done */
+		regulator-min-microvolt = <950000>;
+		regulator-max-microvolt = <1165000>;
+		regulator-name = "vdd_apc0";
+		/* Set always on until the CPU PLL is done */
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+
+&rpm_requests {
+	pm8950_regulators: regulators {
+		compatible = "qcom,rpm-pm8950-regulators";
+
+		vdd_s1-supply = <&vph_pwr>;
+		vdd_s2-supply = <&vph_pwr>;
+		vdd_s3-supply = <&vph_pwr>;
+		vdd_s4-supply = <&vph_pwr>;
+		vdd_s6-supply = <&vph_pwr>;
+		vdd_l1_l19-supply = <&pm8950_s3>;
+		vdd_l2_l23-supply = <&pm8950_s3>;
+		vdd_l3-supply = <&pm8950_s3>;
+		vdd_l5_l6_l7_l16-supply = <&pm8950_s4>;
+		vdd_l8_l11_l12_l17_l22-supply = <&vph_pwr>;
+
+		pm8950_s1: s1 {
+			regulator-min-microvolt = <1000000>;
+			regulator-max-microvolt = <1162500>;
+		};
+
+		pm8950_s3: s3 {
+			regulator-min-microvolt = <1325000>;
+			regulator-max-microvolt = <1325000>;
+		};
+
+		pm8950_s4: s4 {
+			regulator-min-microvolt = <2050000>;
+			regulator-max-microvolt = <2050000>;
+		};
+
+		pm8950_l1: l1 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+		};
+
+		pm8950_l2: l2 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+		};
+
+		pm8950_l3: l3 {
+			regulator-min-microvolt = <1000000>;
+			regulator-max-microvolt = <1100000>;
+		};
+
+		/* eMMC and Wi-Fi I/O; always on in the stock kernel */
+		pm8950_l5: l5 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-always-on;
+		};
+
+		pm8950_l6: l6 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-always-on;
+		};
+
+		pm8950_l7: l7 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+
+		pm8950_l8: l8 {
+			regulator-min-microvolt = <2900000>;
+			regulator-max-microvolt = <2900000>;
+		};
+
+		pm8950_l9: l9 {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-always-on;
+		};
+
+		pm8950_l10: l10 {
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-always-on;
+		};
+
+		pm8950_l11: l11 {
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <2950000>;
+		};
+
+		pm8950_l12: l12 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <2950000>;
+		};
+
+		pm8950_l13: l13 {
+			regulator-min-microvolt = <3075000>;
+			regulator-max-microvolt = <3075000>;
+		};
+
+		pm8950_l14: l14 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <3300000>;
+		};
+
+		pm8950_l15: l15 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <3300000>;
+		};
+
+		pm8950_l16: l16 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+
+		pm8950_l17: l17 {
+			regulator-min-microvolt = <2850000>;
+			regulator-max-microvolt = <2850000>;
+		};
+
+		pm8950_l19: l19 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1350000>;
+		};
+
+		/* 1.8 V here, the stock board sets it for the camera I/O */
+		pm8950_l22: l22 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+
+		pm8950_l23: l23 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+		};
+	};
+};
+
+&sdhc_1 {
+	bus-width = <8>;
+	non-removable;
+	vmmc-supply = <&pm8950_l8>;
+	vqmmc-supply = <&pm8950_l5>;
+
+	status = "okay";
+};
+
+&sdhc_2 {
+	bus-width = <4>;
+	cd-gpios = <&tlmm 100 GPIO_ACTIVE_LOW>;
+	vmmc-supply = <&pm8950_l11>;
+	vqmmc-supply = <&pm8950_l12>;
+
+	pinctrl-0 = <&sdc2_default>, <&sdc2_cd_default>;
+	pinctrl-1 = <&sdc2_sleep>, <&sdc2_cd_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	status = "okay";
+};
+
+/* QCA6174 Wi-Fi */
+&sdhc_3 {
+	bus-width = <4>;
+	non-removable;
+	keep-power-in-suspend;
+	mmc-pwrseq = <&wlan_pwrseq>;
+	vmmc-supply = <&vreg_wlan_3p3>;
+	vqmmc-supply = <&pm8950_l5>;
+
+	pinctrl-0 = <&sdc3_default>;
+	pinctrl-1 = <&sdc3_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	status = "okay";
+};
+
+&tlmm {
+	/*
+	 * gpio0-3 are blsp1_uart1 for QCA6174 BT on SM-T813 (not TZ-locked).
+	 * gpio12-15 (blsp1_spi4 / fingerprint SPI) are XPU-locked by TrustZone.
+	 */
+	gpio-reserved-ranges = <12 4>;
+
+	blsp1_uart1_default: blsp1-uart1-default-state {
+		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+		function = "blsp_uart1";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	bt_en_default: bt-en-default-state {
+		pins = "gpio20";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	blsp1_uart2_default: blsp1-uart2-default-state {
+		pins = "gpio4", "gpio5";
+		function = "blsp_uart2";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	gpio_keys_default: gpio-keys-default-state {
+		pins = "gpio113", "gpio114";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	sdc2_cd_default: sdc2-cd-default-state {
+		pins = "gpio100";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	sdc2_cd_sleep: sdc2-cd-sleep-state {
+		pins = "gpio100";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	sdc3_default: sdc3-default-state {
+		clk-pins {
+			pins = "gpio44";
+			function = "sdc3";
+			drive-strength = <16>;
+			bias-disable;
+		};
+
+		cmd-pins {
+			pins = "gpio43";
+			function = "sdc3";
+			drive-strength = <10>;
+			bias-pull-up;
+		};
+
+		data-pins {
+			pins = "gpio39", "gpio40", "gpio41", "gpio42";
+			function = "sdc3";
+			drive-strength = <10>;
+			bias-pull-up;
+		};
+	};
+
+	sdc3_sleep: sdc3-sleep-state {
+		clk-pins {
+			pins = "gpio44";
+			function = "sdc3";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		cmd-pins {
+			pins = "gpio43";
+			function = "sdc3";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		data-pins {
+			pins = "gpio39", "gpio40", "gpio41", "gpio42";
+			function = "sdc3";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+
+	ts_int_default: ts-int-default-state {
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	ts_vdd_en_default: ts-vdd-en-default-state {
+		pins = "gpio69";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	ts_vio_en_default: ts-vio-en-default-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	wlan_en_default: wlan-en-default-state {
+		pins = "gpio34";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	codec_i2c_default: codec-i2c-default-state {
+		pins = "gpio22", "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	codec_irq_default: codec-irq-default-state {
+		pins = "gpio120";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	codec_reset_default: codec-reset-default-state {
+		pins = "gpio144";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	grip_i2c_default: grip-i2c-default-state {
+		pins = "gpio54", "gpio55";
+		function = "gpio";
+		drive-strength = <2>;
+		input-enable;
+		bias-disable;
+	};
+
+	grip_int_default: grip-int-default-state {
+		pins = "gpio107";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	lsm6ds3_int_default: lsm6ds3-int-default-state {
+		pins = "gpio142";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	wlan_vreg_default: wlan-vreg-default-state {
+		pins = "gpio8", "gpio66";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&usb_hs_phy {
+	/*
+	 * The stock kernel also votes the digital supply (s6 level), which
+	 * is not modelled here. The PHY tuning sequence is not set either.
+	 */
+	vdda1p8-supply = <&pm8950_l7>;
+	vdda3p3-supply = <&pm8950_l13>;
+
+	status = "okay";
+};
+
+&lpass_mem {
+	reg = <0x0 0x8c200000 0x0 0x1f00000>;
+};
+
+&mpss_mba {
+	memory-region = <&mba_mem>;
+};
+
+&mpss {
+	mss-supply = <&pm8950_s1>;
+	pll-supply = <&pm8950_l7>;
+
+	/* Wi-Fi-only SM-T813 uses MPSS DSP for Qualcomm GNSS (QMI_LOC over QRTR) */
+	status = "okay";
+};
+
+&venus {
+	firmware-name = "venus-v1.mdt";
+	status = "okay";
+};
+
+&wcnss {
+	/delete-property/ memory-region;
+	status = "disabled";
+};
+
+&gpu_iommu {
+	/*
+	 * TrustZone qcom_scm_restore_sec_cfg(18, 0) configures GPU SMMU + TBUs
+	 * inside OXILI, requiring OXILI_CX_GDSC + OXILI_GX_GDSC (parented in
+	 * gcc-msm8976.c) and the GPU SMMU/TBU/AHB/BIMC clocks enabled.
+	 */
+	power-domains = <&gcc OXILI_GX_GDSC>;
+	clocks = <&gcc GCC_SMMU_CFG_CLK>,
+		 <&gcc GCC_GFX3D_TCU_CLK>,
+		 <&gcc GCC_GFX3D_GTCU_AHB_CLK>,
+		 <&gcc GCC_GFX3D_TBU0_CLK>,
+		 <&gcc GCC_GFX3D_TBU1_CLK>,
+		 <&gcc GCC_GFX3D_BIMC_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_AHB_CLK>,
+		 <&gcc GCC_GFX3D_OXILI_CLK>;
+	clock-names = "iface", "bus", "gtcu_ahb", "tbu0", "tbu1",
+		      "bimc_gfx", "oxili_ahb", "oxili_core";
+};
+
+&soc {
+	/* Required by Samsung ABOOT update_device_tree() when boot cpufreq limit triggers */
+	qcom,msm-cpufreq {
+		qcom,cpufreq-boot-limit {
+			status = "disabled";
+		};
+	};
+
+	/* Qualcomm QSEECOM TrustZone interface (stock msm8952.dtsi qseecom@85b00000) */
+	qseecom@85b00000 {
+		compatible = "qcom,qseecom-msm8976", "qcom,qseecom";
+		reg = <0x85b00000 0x800000>;
+		reg-names = "secapp-region";
+		qcom,appsbl-qseecom-support;
+		qcom,ce-opp-freq = <100000000>;
+		clocks = <&gcc CRYPTO_CLK_SRC>,
+			 <&gcc GCC_CRYPTO_CLK>,
+			 <&gcc GCC_CRYPTO_AHB_CLK>,
+			 <&gcc GCC_CRYPTO_AXI_CLK>;
+		clock-names = "core_clk_src", "core_clk",
+			      "iface_clk", "bus_clk";
+	};
+};
+
+&xo_board {
+	clock-frequency = <19200000>;
+};
+
+#include "msm8976-samsung-gts210vewifi-pmic.dtsi"
+#include "msm8976-samsung-gts210vewifi-power.dtsi"
+#include "msm8976-samsung-gts210vewifi-input.dtsi"
+#include "msm8976-samsung-gts210vewifi-display.dtsi"
+#include "msm8976-samsung-gts210vewifi-camera.dtsi"
+#include "msm8976-samsung-gts210vewifi-audio.dtsi"
