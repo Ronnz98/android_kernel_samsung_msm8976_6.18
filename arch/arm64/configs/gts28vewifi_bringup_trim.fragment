@@ -1,4 +1,4 @@
-# Size and ARMv8.0-A bringup trim fragment for SM-T813 (gts210vewifi, MSM8976).
+# Size and ARMv8.0-A bringup trim fragment for SM-T713 (gts28vewifi), Qualcomm MSM8976
 # Samsung MSM8976 LK loads the 64-bit Image at 0x20080000 with a hard
 # uncompressed Image limit of 31,424,512 bytes. Trim unused GKI bloat so
 # uncompressed Image fits comfortably under the limit even with -O2.
